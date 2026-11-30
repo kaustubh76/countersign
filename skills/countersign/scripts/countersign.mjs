@@ -3688,7 +3688,56 @@ function formatEther(wei, unit = "wei") {
 function formatGwei(wei, unit = "wei") {
   return format(wei, exponents.gwei - exponents[unit]);
 }
-var exponents, InvalidDecimalsError;
+function from(value, decimals = 0) {
+  if (!Number.isInteger(decimals) || decimals < 0)
+    throw new InvalidDecimalsError({ decimals });
+  if (!/^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(value))
+    throw new InvalidDecimalNumberError({ value });
+  let [integer = "", fraction = "0"] = value.split(".");
+  const negative = integer.startsWith("-");
+  if (negative)
+    integer = integer.slice(1);
+  if (integer === "")
+    integer = "0";
+  fraction = fraction.replace(/(0+)$/, "");
+  if (decimals === 0) {
+    if (fraction.length > 0 && Number.parseInt(fraction[0], 10) >= 5)
+      integer = `${BigInt(integer) + 1n}`;
+    fraction = "";
+  } else if (fraction.length > decimals) {
+    const left = fraction.slice(0, decimals);
+    const roundDigit = Number.parseInt(fraction.slice(decimals, decimals + 1), 10);
+    if (roundDigit >= 5) {
+      const carried = carry(left);
+      if (carried.length > decimals) {
+        fraction = carried.slice(1);
+        integer = `${BigInt(integer) + 1n}`;
+      } else {
+        fraction = carried;
+      }
+    } else {
+      fraction = left;
+    }
+  } else {
+    fraction = fraction.padEnd(decimals, "0");
+  }
+  return BigInt(`${negative ? "-" : ""}${integer}${fraction}`);
+}
+function carry(digits) {
+  const out = digits.split("");
+  let i = out.length - 1;
+  while (i >= 0) {
+    const d = Number.parseInt(out[i], 10) + 1;
+    if (d < 10) {
+      out[i] = String(d);
+      return out.join("");
+    }
+    out[i] = "0";
+    i--;
+  }
+  return `1${out.join("")}`;
+}
+var exponents, InvalidDecimalNumberError, InvalidDecimalsError;
 var init_Value = __esm({
   "../../node_modules/.pnpm/viem@2.58.6_typescript@5.9.3/node_modules/viem/_esm/utils/unit/Value.js"() {
     exponents = {
@@ -3697,6 +3746,12 @@ var init_Value = __esm({
       szabo: 12,
       finney: 15,
       ether: 18
+    };
+    InvalidDecimalNumberError = class extends Error {
+      name = "Value.InvalidDecimalNumberError";
+      constructor({ value }) {
+        super(`Value \`${value}\` is not a valid decimal number.`);
+      }
     };
     InvalidDecimalsError = class extends Error {
       name = "Value.InvalidDecimalsError";
@@ -6191,7 +6246,7 @@ function weierstrass(curveDef) {
   function normalizeS(s) {
     return isBiggerThanHalfOrder(s) ? modN2(-s) : s;
   }
-  const slcNum = (b, from15, to) => bytesToNumberBE(b.slice(from15, to));
+  const slcNum = (b, from16, to) => bytesToNumberBE(b.slice(from16, to));
   class Signature {
     constructor(r, s, recovery) {
       aInRange("r", r, _1n5, CURVE_ORDER);
@@ -8711,7 +8766,7 @@ async function prepareTransactionRequest(client, args) {
     nonce = await consumedNonce;
   let filledChainId;
   const fill = (request2) => getAction(client, fillTransaction, "fillTransaction")({ ...request2, nonce }).then((result) => {
-    const { chainId: chainId2, from: from15, gas: gas2, gasPrice, nonce: nonce2, maxFeePerBlobGas, maxFeePerGas, maxPriorityFeePerGas, type: type2, ...rest } = result.transaction;
+    const { chainId: chainId2, from: from16, gas: gas2, gasPrice, nonce: nonce2, maxFeePerBlobGas, maxFeePerGas, maxPriorityFeePerGas, type: type2, ...rest } = result.transaction;
     const feeToken = "feeToken" in rest ? rest.feeToken : void 0;
     const hasFilledFeePayerSignature = "feePayerSignature" in rest && rest.feePayerSignature !== null && typeof rest.feePayerSignature !== "undefined";
     const shouldUseFilledFeeToken = typeof feeToken !== "undefined" && feeToken !== null && (!("feeToken" in request2) || hasFilledFeePayerSignature);
@@ -8720,7 +8775,7 @@ async function prepareTransactionRequest(client, args) {
     const { feeToken: _feeToken, ...unsponsored } = request2;
     return {
       ...hasFilledFeePayerSignature ? unsponsored : request2,
-      ...from15 ? { from: from15 } : {},
+      ...from16 ? { from: from16 } : {},
       ...type2 && !request2.type ? { type: type2 } : {},
       ...typeof gas2 !== "undefined" ? { gas: gas2 } : {},
       ...typeof gasPrice !== "undefined" ? { gasPrice } : {},
@@ -9502,33 +9557,33 @@ async function* iterateLogs(client, parameters) {
     throw new BaseError2(`\`blockRange\` must be at least 1n.`);
   const endBlock = typeof toBlock === "bigint" ? toBlock : (await getAction(client, getBlock, "getBlock")({ blockTag: toBlock })).number;
   let size5 = blockRange;
-  let from15 = fromBlock;
-  while (from15 <= endBlock) {
-    const end = from15 + size5 - 1n;
+  let from16 = fromBlock;
+  while (from16 <= endBlock) {
+    const end = from16 + size5 - 1n;
     const to = end < endBlock ? end : endBlock;
     const logs = await getAction(client, getLogs, "getLogs")({
       address,
       args,
       event,
       events,
-      fromBlock: from15,
+      fromBlock: from16,
       strict,
       toBlock: to
     }).catch((error) => {
-      if (from15 === to || !isRangeError(error))
+      if (from16 === to || !isRangeError(error))
         throw error;
     });
     if (!logs) {
-      size5 = (to - from15 + 1n) / 2n;
+      size5 = (to - from16 + 1n) / 2n;
       continue;
     }
     yield {
       endBlock,
-      fromBlock: from15,
+      fromBlock: from16,
       logs,
       toBlock: to
     };
-    from15 = to + 1n;
+    from16 = to + 1n;
     size5 = size5 * 2n < blockRange ? size5 * 2n : blockRange;
   }
 }
@@ -9984,7 +10039,7 @@ function assert(value) {
   if (value.BYTES_PER_ELEMENT !== 1 || value.constructor.name !== "Uint8Array")
     throw new InvalidBytesTypeError(value);
 }
-function from(value) {
+function from2(value) {
   if (value instanceof Uint8Array)
     return value;
   if (typeof value === "string")
@@ -10179,7 +10234,7 @@ function assert2(value, options = {}) {
 function concat2(...values) {
   return `0x${values.reduce((acc, x) => acc + x.replace("0x", ""), "")}`;
 }
-function from2(value) {
+function from3(value) {
   if (value instanceof Uint8Array)
     return fromBytes(value);
   if (Array.isArray(value))
@@ -12430,12 +12485,12 @@ function watchContractEvent(client, parameters) {
           for (const log of logs)
             emit.onLogs([log]);
       };
-      const getLogsInRange = (from15, to) => getAction(client, getContractEvents, "getContractEvents")({
+      const getLogsInRange = (from16, to) => getAction(client, getContractEvents, "getContractEvents")({
         abi: abi2,
         address,
         args,
         eventName,
-        fromBlock: from15,
+        fromBlock: from16,
         toBlock: to,
         strict
       });
@@ -12466,17 +12521,17 @@ function watchContractEvent(client, parameters) {
           previousBlockNumber ??= blockNumber;
           let size5 = blockNumber - previousBlockNumber;
           while (previousBlockNumber < blockNumber) {
-            const from15 = previousBlockNumber + 1n;
+            const from16 = previousBlockNumber + 1n;
             const end = previousBlockNumber + size5;
             const to = end < blockNumber ? end : blockNumber;
-            const logs = await getLogsInRange(from15, to).catch((error) => {
-              if (from15 === to || !isRangeError(error))
+            const logs = await getLogsInRange(from16, to).catch((error) => {
+              if (from16 === to || !isRangeError(error))
                 throw error;
             });
             if (!active)
               return;
             if (!logs) {
-              size5 = (to - from15 + 1n) / 2n;
+              size5 = (to - from16 + 1n) / 2n;
               continue;
             }
             previousBlockNumber = to;
@@ -13631,7 +13686,7 @@ var init_Caches = __esm({
 // ../../node_modules/.pnpm/ox@0.14.67_typescript@5.9.3/node_modules/ox/_esm/core/Hash.js
 function keccak2562(value, options = {}) {
   const { as = typeof value === "string" ? "Hex" : "Bytes" } = options;
-  const bytes = keccak_256(from(value));
+  const bytes = keccak_256(from2(value));
   if (as === "Bytes")
     return bytes;
   return fromBytes(bytes);
@@ -13666,7 +13721,7 @@ function assert3(publicKey, options = {}) {
   }
   throw new InvalidError({ publicKey });
 }
-function from3(value) {
+function from4(value) {
   const publicKey = (() => {
     if (validate2(value))
       return fromHex2(value);
@@ -13788,7 +13843,7 @@ var init_PublicKey = __esm({
         super(`Value \`${publicKey}\` is an invalid public key size.`, {
           metaMessages: [
             "Expected: 33 bytes (compressed + prefix), 64 bytes (uncompressed) or 65 bytes (uncompressed + prefix).",
-            `Received ${size3(from2(publicKey))} bytes.`
+            `Received ${size3(from3(publicKey))} bytes.`
           ]
         });
         Object.defineProperty(this, "name", {
@@ -13839,7 +13894,7 @@ function checksum2(address) {
   checksum.set(address, result);
   return result;
 }
-function from4(address, options = {}) {
+function from5(address, options = {}) {
   const { checksum: checksumVal = false } = options;
   assert4(address);
   if (checksumVal)
@@ -13849,7 +13904,7 @@ function from4(address, options = {}) {
 function fromPublicKey(publicKey, options = {}) {
   assert3(publicKey, { compressed: false });
   const address = keccak2562(`0x${toHex2(publicKey).slice(4)}`).substring(26);
-  return from4(`0x${address}`, options);
+  return from5(`0x${address}`, options);
 }
 function validate3(address, options = {}) {
   const { strict = true } = options ?? {};
@@ -14738,7 +14793,7 @@ function encodePacked(types, values) {
   }
   return concat2(...data);
 }
-function from5(parameters) {
+function from6(parameters) {
   if (Array.isArray(parameters) && typeof parameters[0] === "string")
     return parseAbiParameters(parameters);
   if (typeof parameters === "string")
@@ -14893,7 +14948,7 @@ var init_AbiParameters = __esm({
 });
 
 // ../../node_modules/.pnpm/ox@0.14.67_typescript@5.9.3/node_modules/ox/_esm/core/Rlp.js
-function from6(value, options) {
+function from7(value, options) {
   const { as } = options;
   const encodable = getEncodable2(value);
   const cursor = create(new Uint8Array(encodable.length));
@@ -14904,7 +14959,7 @@ function from6(value, options) {
 }
 function fromHex3(hex, options = {}) {
   const { as = "Hex" } = options;
-  return from6(hex, { as });
+  return from7(hex, { as });
 }
 function getEncodable2(bytes) {
   if (Array.isArray(bytes))
@@ -15044,9 +15099,9 @@ function extract2(value) {
     return void 0;
   if (typeof value.s === "undefined")
     return void 0;
-  return from7(value);
+  return from8(value);
 }
-function from7(signature) {
+function from8(signature) {
   const signature_ = (() => {
     if (typeof signature === "string")
       return fromHex4(signature);
@@ -15109,7 +15164,7 @@ var init_Signature = __esm({
         super(`Value \`${signature}\` is an invalid signature size.`, {
           metaMessages: [
             "Expected: 64 bytes or 65 bytes.",
-            `Received ${size3(from2(signature))} bytes.`
+            `Received ${size3(from3(signature))} bytes.`
           ]
         });
         Object.defineProperty(this, "name", {
@@ -15179,7 +15234,7 @@ var init_Signature = __esm({
 });
 
 // ../../node_modules/.pnpm/ox@0.14.67_typescript@5.9.3/node_modules/ox/_esm/core/Authorization.js
-function from8(authorization, options = {}) {
+function from9(authorization, options = {}) {
   if (typeof authorization.chainId === "string")
     return fromRpc3(authorization);
   return { ...authorization, ...options.signature };
@@ -15265,8 +15320,8 @@ function recoverPublicKey2(options) {
   const { payload, signature } = options;
   const { r, s, yParity } = signature;
   const signature_ = new secp256k1.Signature(BigInt(r), BigInt(s)).addRecoveryBit(yParity);
-  const point = signature_.recoverPublicKey(from2(payload).substring(2));
-  return from3(point);
+  const point = signature_.recoverPublicKey(from3(payload).substring(2));
+  return from4(point);
 }
 var fromSeedDomain;
 var init_Secp256k1 = __esm({
@@ -15285,7 +15340,7 @@ var SignatureErc8010_exports = {};
 __export(SignatureErc8010_exports, {
   InvalidWrappedSignatureError: () => InvalidWrappedSignatureError,
   assert: () => assert6,
-  from: () => from9,
+  from: () => from10,
   magicBytes: () => magicBytes,
   suffixParameters: () => suffixParameters,
   unwrap: () => unwrap,
@@ -15299,7 +15354,7 @@ function assert6(value) {
   } else
     assert5(value.authorization);
 }
-function from9(value) {
+function from10(value) {
   if (typeof value === "string")
     return unwrap(value);
   return value;
@@ -15310,7 +15365,7 @@ function unwrap(wrapped) {
   const suffix = slice3(wrapped, -suffixLength - 64, -64);
   const signature = slice3(wrapped, 0, -suffixLength - 64);
   const [auth, to, data] = decode(suffixParameters, suffix);
-  const authorization = from8({
+  const authorization = from9({
     address: auth.delegation,
     chainId: Number(auth.chainId),
     nonce: auth.nonce,
@@ -15329,7 +15384,7 @@ function wrap(value) {
   assert6(value);
   const self = recoverAddress2({
     payload: getSignPayload(value.authorization),
-    signature: from7(value.authorization)
+    signature: from8(value.authorization)
   });
   const suffix = encode3(suffixParameters, [
     {
@@ -15361,7 +15416,7 @@ var init_SignatureErc8010 = __esm({
     init_Secp256k1();
     init_Signature();
     magicBytes = "0x8010801080108010801080108010801080108010801080108010801080108010";
-    suffixParameters = from5("(uint256 chainId, address delegation, uint256 nonce, uint8 yParity, uint256 r, uint256 s), address to, bytes data");
+    suffixParameters = from6("(uint256 chainId, address delegation, uint256 nonce, uint8 yParity, uint256 r, uint256 s), address to, bytes data");
     InvalidWrappedSignatureError = class extends BaseError3 {
       constructor(wrapped) {
         super(`Value \`${wrapped}\` is an invalid ERC-8010 wrapped signature.`);
@@ -15389,6 +15444,16 @@ function formatUnits(value, decimals) {
 }
 var init_formatUnits = __esm({
   "../../node_modules/.pnpm/viem@2.58.6_typescript@5.9.3/node_modules/viem/_esm/utils/unit/formatUnits.js"() {
+    init_Value();
+  }
+});
+
+// ../../node_modules/.pnpm/viem@2.58.6_typescript@5.9.3/node_modules/viem/_esm/utils/unit/parseUnits.js
+function parseUnits(value, decimals) {
+  return from(value, decimals);
+}
+var init_parseUnits = __esm({
+  "../../node_modules/.pnpm/viem@2.58.6_typescript@5.9.3/node_modules/viem/_esm/utils/unit/parseUnits.js"() {
     init_Value();
   }
 });
@@ -15804,7 +15869,7 @@ var init_abiItem2 = __esm({
 });
 
 // ../../node_modules/.pnpm/ox@0.14.67_typescript@5.9.3/node_modules/ox/_esm/core/AbiItem.js
-function from10(abiItem, options = {}) {
+function from11(abiItem, options = {}) {
   const { prepare = true } = options;
   const item = (() => {
     if (Array.isArray(abiItem))
@@ -15983,8 +16048,8 @@ var init_AbiItem = __esm({
 });
 
 // ../../node_modules/.pnpm/ox@0.14.67_typescript@5.9.3/node_modules/ox/_esm/core/AbiEvent.js
-function from12(abiEvent, options = {}) {
-  return from10(abiEvent, options);
+function from13(abiEvent, options = {}) {
+  return from11(abiEvent, options);
 }
 function getSelector2(abiItem) {
   return getSignatureHash(abiItem);
@@ -17916,8 +17981,8 @@ function encode4(...parameters) {
   const { bytecode, args } = options;
   return concat2(bytecode, abiConstructor.inputs?.length && args?.length ? encode3(abiConstructor.inputs, args) : "0x");
 }
-function from11(abiConstructor) {
-  return from10(abiConstructor);
+function from12(abiConstructor) {
+  return from11(abiConstructor);
 }
 function fromAbi2(abi2) {
   const item = abi2.find((item2) => item2.type === "constructor");
@@ -17968,8 +18033,8 @@ function encodeData2(...parameters) {
   const data = args.length > 0 ? encode3(item.inputs, args) : void 0;
   return data ? concat2(selector, data) : selector;
 }
-function from13(abiFunction, options = {}) {
-  return from10(abiFunction, options);
+function from14(abiFunction, options = {}) {
+  return from11(abiFunction, options);
 }
 function fromAbi3(abi2, name, options) {
   const item = fromAbi(abi2, name, options);
@@ -17997,22 +18062,22 @@ var getBalanceCode = "0x6080604052348015600e575f80fd5b5061016d8061001c5f395ff3fe
 var staticCallCode = "0x608060405234801561000f575f5ffd5b5060043610610029575f3560e01c8063fd00430c1461002d575b5f5ffd5b6100476004803603810190610042919061012b565b610049565b005b80825f375f5f825f865afa610060573d5f5f3e3d5ffd5b3d5f5f3e3d5ff35b5f5ffd5b5f5ffd5b5f73ffffffffffffffffffffffffffffffffffffffff82169050919050565b5f61009982610070565b9050919050565b6100a98161008f565b81146100b3575f5ffd5b50565b5f813590506100c4816100a0565b92915050565b5f5ffd5b5f5ffd5b5f5ffd5b5f5f83601f8401126100eb576100ea6100ca565b5b8235905067ffffffffffffffff811115610108576101076100ce565b5b602083019150836001820283011115610124576101236100d2565b5b9250929050565b5f5f5f6040848603121561014257610141610068565b5b5f61014f868287016100b6565b935050602084013567ffffffffffffffff8111156101705761016f61006c565b5b61017c868287016100d6565b9250925050925092509256fea2646970667358221220635ed99185cacf3f2acba6921f23687c969cec2bbaf5f9ad599f507e6e105e6964736f6c63430008230033";
 var assetProbeGas = 1000000n;
 var staticCallAddressBase = 0x00000000000000000000000000000000deadbeefn;
-var transferEventSelector = getSelector2(from12("event Transfer(address indexed from, address indexed to, uint256 value)"));
-var balanceOfFunction = from13("function balanceOf(address) returns (uint256)");
-var decimalsFunction = from13("function decimals() returns (uint256)");
-var tokenUriFunction = from13("function tokenURI(uint256) returns (string)");
-var symbolFunction = from13("function symbol() returns (string)");
-var staticCallFunction = from13("function query(address target, bytes data)");
+var transferEventSelector = getSelector2(from13("event Transfer(address indexed from, address indexed to, uint256 value)"));
+var balanceOfFunction = from14("function balanceOf(address) returns (uint256)");
+var decimalsFunction = from14("function decimals() returns (uint256)");
+var tokenUriFunction = from14("function tokenURI(uint256) returns (string)");
+var symbolFunction = from14("function symbol() returns (string)");
+var staticCallFunction = from14("function query(address target, bytes data)");
 async function simulateCalls(client, parameters) {
   const { blockNumber, blockTag, calls, stateOverrides, traceAssetChanges, traceTransfers, validation } = parameters;
   const account = parameters.account ? parseAccount(parameters.account) : void 0;
   if (traceAssetChanges && !account)
     throw new BaseError2("`account` is required when `traceAssetChanges` is true");
-  const getBalanceData = account ? encode4(from11("constructor(bytes, bytes)"), {
+  const getBalanceData = account ? encode4(from12("constructor(bytes, bytes)"), {
     bytecode: deploylessCallViaBytecodeBytecode,
     args: [
       getBalanceCode,
-      encodeData2(from13("function getBalance(address)"), [account.address])
+      encodeData2(from14("function getBalance(address)"), [account.address])
     ]
   }) : void 0;
   const blockTag_ = blockTag ?? client.experimental_blockTag ?? "latest";
@@ -18251,7 +18316,7 @@ var SignatureErc6492_exports = {};
 __export(SignatureErc6492_exports, {
   InvalidWrappedSignatureError: () => InvalidWrappedSignatureError2,
   assert: () => assert7,
-  from: () => from14,
+  from: () => from15,
   magicBytes: () => magicBytes2,
   universalSignatureValidatorAbi: () => universalSignatureValidatorAbi,
   universalSignatureValidatorBytecode: () => universalSignatureValidatorBytecode,
@@ -18312,19 +18377,19 @@ function assert7(wrapped) {
   if (slice3(wrapped, -32) !== magicBytes2)
     throw new InvalidWrappedSignatureError2(wrapped);
 }
-function from14(wrapped) {
+function from15(wrapped) {
   if (typeof wrapped === "string")
     return unwrap2(wrapped);
   return wrapped;
 }
 function unwrap2(wrapped) {
   assert7(wrapped);
-  const [to, data, signature] = decode(from5("address, bytes, bytes"), wrapped);
+  const [to, data, signature] = decode(from6("address, bytes, bytes"), wrapped);
   return { data, signature, to };
 }
 function wrap2(value) {
   const { data, signature, to } = value;
-  return concat2(encode3(from5("address, bytes, bytes"), [
+  return concat2(encode3(from6("address, bytes, bytes"), [
     to,
     data,
     signature
@@ -18856,12 +18921,12 @@ function watchEvent(client, { address, args, batch = true, event, events, fromBl
           for (const log of logs)
             emit.onLogs([log]);
       };
-      const getLogsInRange = (from15, to) => getAction(client, getLogs, "getLogs")({
+      const getLogsInRange = (from16, to) => getAction(client, getLogs, "getLogs")({
         address,
         args,
         event,
         events,
-        fromBlock: from15,
+        fromBlock: from16,
         strict,
         toBlock: to
       });
@@ -18892,17 +18957,17 @@ function watchEvent(client, { address, args, batch = true, event, events, fromBl
           previousBlockNumber ??= blockNumber;
           let size5 = blockNumber - previousBlockNumber;
           while (previousBlockNumber < blockNumber) {
-            const from15 = previousBlockNumber + 1n;
+            const from16 = previousBlockNumber + 1n;
             const end = previousBlockNumber + size5;
             const to = end < blockNumber ? end : blockNumber;
-            const logs = await getLogsInRange(from15, to).catch((error) => {
-              if (from15 === to || !isRangeError(error))
+            const logs = await getLogsInRange(from16, to).catch((error) => {
+              if (from16 === to || !isRangeError(error))
                 throw error;
             });
             if (!active)
               return;
             if (!logs) {
-              size5 = (to - from15 + 1n) / 2n;
+              size5 = (to - from16 + 1n) / 2n;
               continue;
             }
             previousBlockNumber = to;
@@ -19694,6 +19759,7 @@ init_fromHex();
 init_toBytes();
 init_keccak256();
 init_toFunctionSelector();
+init_parseUnits();
 
 // ../core/src/abi.ts
 var skillRegistryAbi = [
@@ -22476,9 +22542,9 @@ function checkEffects(v, tx, receipt, signer) {
       const declared = flows.some((f) => f.kind === FLOW_APPROVE && isAddressEqual(f.token, log.address) && isAddressEqual(f.counterparty, operator));
       if (!declared) reasons.push("operator-undeclared");
     } else if (t0 === TOPIC_TRANSFER && directTransfer && tx.to && isAddressEqual(log.address, tx.to)) {
-      const from15 = topicAddress(log.topics[1]);
+      const from16 = topicAddress(log.topics[1]);
       const to = topicAddress(log.topics[2]);
-      if (!from15 || !to || !isAddressEqual(from15, signer)) continue;
+      if (!from16 || !to || !isAddressEqual(from16, signer)) continue;
       const flow = flows.find((f) => f.kind === FLOW_TRANSFER && isAddressEqual(f.token, log.address) && isAddressEqual(f.counterparty, to));
       if (!flow) reasons.push("transfer-undeclared-recipient");
       else if (log.topics.length === 3 && log.data && log.data !== "0x" && hexToBigInt(log.data) > flow.cap) reasons.push("transfer-over-cap");
@@ -23650,11 +23716,11 @@ function addressArg(value, what) {
     throw new UsageError(`${what} is not an address: ${value}`);
   }
 }
-function bawPreview(chainId, from15, to, data, valueWei = 0n) {
+function bawPreview(chainId, from16, to, data, valueWei = 0n) {
   return [
     "baw contract-call preview",
     `--binanceChainId ${chainId}`,
-    `--from ${from15}`,
+    `--from ${from16}`,
     `--to ${to}`,
     `--value ${valueWei.toString()}`,
     `--inputData ${data}`,
@@ -23974,11 +24040,11 @@ async function cmdRegister(args) {
   const m = skill.manifest;
   const reasons = [];
   if (m.chainId !== ctx.chainId) reasons.push({ level: "block", text: `countersign.json is for chain ${m.chainId}, not ${ctx.chainId}` });
-  const from15 = flag(args, "from") ? addressArg(flag(args, "from"), "--from") : m.publisher;
-  if (!isAddressEqual(from15, m.publisher)) {
+  const from16 = flag(args, "from") ? addressArg(flag(args, "from"), "--from") : m.publisher;
+  if (!isAddressEqual(from16, m.publisher)) {
     reasons.push({
       level: "block",
-      text: `registering from ${from15}, but countersign.json names ${m.publisher} as publisher; the version would not be canonical`
+      text: `registering from ${from16}, but countersign.json names ${m.publisher} as publisher; the version would not be canonical`
     });
   }
   if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/tree\/[0-9a-f]{7,40}(\/.*)?$/.test(uri)) {
@@ -23987,9 +24053,9 @@ async function cmdRegister(args) {
       text: "contentURI is not a GitHub tree URL pinned to a commit, so verifiers cannot fetch and re-hash the content"
     });
   }
-  const agent = await readAgentId(ctx.reader, ctx.deployment.agentId, from15);
+  const agent = await readAgentId(ctx.reader, ctx.deployment.agentId, from16);
   if (!agent) {
-    reasons.push({ level: "block", text: `${from15} holds no Agent ID; only Agent ID holders can register` });
+    reasons.push({ level: "block", text: `${from16} holds no Agent ID; only Agent ID holders can register` });
     return { ok: false, command: "register", say: "Cannot register: the publisher wallet has no Agent ID.", reasons };
   }
   reasons.push({ level: "ok", text: `publisher holds an Agent ID (tokenId ${agent.agentId})` });
@@ -24014,7 +24080,7 @@ async function cmdRegister(args) {
     const owner = await ownerOf(ctx, t.target);
     if (!owner || owner === zeroAddress) {
       reasons.push({ level: "block", text: `anchor ${t.target} has no owner(), so it can never be endorsed` });
-    } else if (isAddressEqual(owner, from15)) {
+    } else if (isAddressEqual(owner, from16)) {
       reasons.push({ level: "ok", text: `anchor ${t.target} is owned by the publisher and is endorsed automatically` });
     } else {
       endorseNeeded.push({ index: i, owner: getAddress(owner) });
@@ -24038,7 +24104,7 @@ async function cmdRegister(args) {
   if (!reasons.some((r) => r.level === "block")) {
     try {
       await ctx.reader.client.simulateContract({
-        account: from15,
+        account: from16,
         address: ctx.deployment.skillRegistry,
         abi: skillRegistryAbi,
         functionName: "register",
@@ -24059,7 +24125,7 @@ async function cmdRegister(args) {
     next: blocked ? [] : [
       {
         what: "Preview (sends nothing). Show the user the parsed transaction: target is the COUNTERSIGN SkillRegistry, value 0, no token movement.",
-        run: bawPreview(ctx.chainId, from15, ctx.deployment.skillRegistry, data)
+        run: bawPreview(ctx.chainId, from16, ctx.deployment.skillRegistry, data)
       },
       { what: "Only after the user explicitly says yes: baw contract-call execute --requestId <requestId from the preview> --json" },
       ...endorseNeeded.map((e) => ({
@@ -24084,14 +24150,14 @@ async function cmdEndorse(args) {
   if (t.endorser !== zeroAddress) return { ok: true, command: "endorse", say: `Target #${index2} is already endorsed by ${t.endorser}.` };
   const owner = await ownerOf(ctx, t.target);
   if (!owner) return { ok: false, command: "endorse", say: `Target ${t.target} has no owner(); it cannot be an anchor.` };
-  const from15 = flag(args, "from") ? addressArg(flag(args, "from"), "--from") : owner;
+  const from16 = flag(args, "from") ? addressArg(flag(args, "from"), "--from") : owner;
   const data = encodeEndorseAnchor(versionId, index2);
   return {
     ok: true,
     command: "endorse",
     say: `Target #${index2} (${t.target}) must be endorsed by its owner ${owner}.`,
     next: [
-      { what: "If the owner is an Agentic Wallet, preview and confirm:", run: bawPreview(ctx.chainId, from15, ctx.deployment.skillRegistry, data) },
+      { what: "If the owner is an Agentic Wallet, preview and confirm:", run: bawPreview(ctx.chainId, from16, ctx.deployment.skillRegistry, data) },
       {
         what: "If the owner is a plain EOA (e.g. a deployer key):",
         run: `cast send ${ctx.deployment.skillRegistry} "endorseAnchor(bytes32,uint8)" ${versionId} ${index2} --rpc-url <bsc-rpc> --private-key <owner key>`
@@ -24451,40 +24517,63 @@ async function readPreviewArg(args) {
   }) : await readFile5(p, "utf8");
   return JSON.parse(text);
 }
-async function cmdCheckPreview(args) {
-  const skill = await loadSkill(skillArg(args));
-  const raw = await readPreviewArg(args);
-  if (raw.success === false) {
-    const err = raw.error ?? {};
-    return withRiskNotice({
-      ok: true,
-      command: "check-preview",
-      verdict: "block",
-      say: `The wallet refused to preview this call (${String(err.code ?? "")} ${String(err.name ?? err.message ?? "")}). Do not execute; tell the user.`,
-      reasons: [{ level: "block", text: String(err.message ?? "preview failed") }]
-    });
+var isZeroCode = (code) => code === void 0 || code === null || code === 0 || code === "SUCCESS" || /^0+$/.test(String(code));
+function baseUnits(amount, decimals, raw) {
+  const s = typeof amount === "number" ? String(amount) : typeof amount === "string" ? amount.trim() : "";
+  if (!s) return null;
+  try {
+    if (raw) return /^[0-9]+$/.test(s) ? BigInt(s) : null;
+    return decimals === null ? null : parseUnits(s, decimals);
+  } catch {
+    return null;
   }
-  const data = raw.data ?? raw ?? {};
-  const sim = data.simulationResult ?? {};
-  const m = skill.manifest;
+}
+function assessPreview(m, raw) {
   const reasons = [];
+  const r = raw ?? {};
+  if (r.success === false) {
+    const err = r.error ?? {};
+    const refused = `${String(err.code ?? "")} ${String(err.name ?? "")}`.trim() || "preview failed";
+    reasons.push({ level: "block", text: `the wallet refused to preview this call (${refused}): ${String(err.message ?? "")}`.trim() });
+    return { reasons, refused };
+  }
+  const data = r.data ?? r ?? {};
+  const sim = data.simulationResult ?? {};
+  const infos = data.tokenInfos ?? {};
+  const infoFor = (token) => Object.entries(infos).find(([k]) => k.toLowerCase() === token.toLowerCase())?.[1];
+  if (data.parsedTx && typeof data.parsedTx === "object") {
+    reasons.push({ level: "info", text: `Binance parsed it as: ${JSON.stringify(data.parsedTx).slice(0, 220)}` });
+  }
   const allowances = Array.isArray(sim.allowanceChanges) ? sim.allowanceChanges : null;
   if (allowances === null) reasons.push({ level: "warn", text: "the preview did not include allowance changes; review the approvals by hand" });
   for (const a of allowances ?? []) {
-    const spender = pick(a, ["spender", "spenderAddress", "approveTo", "approvedAddress", "operator", "to"]);
-    const token = pick(a, ["token", "tokenAddress", "contractAddress", "asset", "address"]);
-    const amount = pick(a, ["amount", "value", "allowance", "newAllowance", "rawAmount", "approveAmount"]);
-    const unlimited = pick(a, ["isUnlimited", "isMax", "unlimited", "isInfinite"]) === true;
-    if (typeof spender !== "string" || typeof token !== "string") {
-      reasons.push({ level: "warn", text: `allowance change in an unrecognised format: ${JSON.stringify(a).slice(0, 160)}` });
+    const spender = pick(a, ["spender", "spenderAddress", "approveTo", "approvedAddress", "operator"]);
+    const token = pick(a, ["tokenContract", "token", "tokenAddress", "contractAddress", "asset"]);
+    if (typeof spender !== "string" || typeof token !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(spender) || !/^0x[0-9a-fA-F]{40}$/.test(token)) {
+      reasons.push({ level: "warn", text: `allowance change in an unrecognised format, check it by hand: ${JSON.stringify(a).slice(0, 160)}` });
       continue;
     }
-    if (unlimited) reasons.push({ level: "block", text: `simulation shows an approval with no cap to ${spender}` });
+    const rawKey = a.rawAmount !== void 0 && a.rawAmount !== null;
+    const amount = rawKey ? a.rawAmount : pick(a, ["amount", "value", "allowance", "newAllowance", "approveAmount"]);
+    const unlimited = pick(a, ["isUnlimited", "isMax", "unlimited", "isInfinite"]) === true || typeof amount === "string" && /^(unlimited|infinite|max)$/i.test(amount.trim());
+    const symbol = String(a.tokenSymbol ?? infoFor(token)?.symbol ?? "");
+    if (unlimited) reasons.push({ level: "block", text: `simulation shows an approval with no cap${symbol ? ` on ${symbol}` : ""} to ${spender}` });
     const flow = m?.onchain.flows.find((f) => f.kind === 0 && isAddressEqual(f.token, token) && isAddressEqual(f.counterparty, spender));
-    if (!flow) reasons.push({ level: "block", text: `simulation shows an approval to ${spender}, which the skill did not declare` });
-    else if (typeof amount === "string" && /^[0-9]+$/.test(amount) && BigInt(amount) > flow.cap) {
-      reasons.push({ level: "block", text: `simulated approval ${amount} exceeds the declared cap ${flow.cap}` });
-    } else reasons.push({ level: "ok", text: `approval to ${label(m, spender)} is declared` });
+    if (!flow) {
+      reasons.push({ level: "block", text: `simulation shows an approval${symbol ? ` of ${symbol}` : ""} to ${spender}, which the skill did not declare` });
+      continue;
+    }
+    if (unlimited) continue;
+    const decimalsRaw = pick(a, ["tokenDecimals", "decimals"]) ?? infoFor(token)?.decimals;
+    const decimals = decimalsRaw === void 0 || decimalsRaw === null || !Number.isInteger(Number(decimalsRaw)) ? null : Number(decimalsRaw);
+    const units = baseUnits(amount, decimals, rawKey);
+    if (units === null) {
+      reasons.push({ level: "warn", text: `approval of ${String(amount)} ${symbol} to ${label(m, spender)}: could not compare it with the declared cap (unknown token decimals); check it by hand` });
+    } else if (units > flow.cap) {
+      reasons.push({ level: "block", text: `simulated approval of ${String(amount)} ${symbol} exceeds the declared cap (${flow.cap} base units)` });
+    } else {
+      reasons.push({ level: "ok", text: `approval of ${String(amount)} ${symbol} to ${label(m, spender)} is within the declared cap` });
+    }
   }
   const authority = Array.isArray(sim.authorityChanges) ? sim.authorityChanges : [];
   if (authority.length) reasons.push({ level: "block", text: `simulation shows ${authority.length} authority/permission change(s) on the wallet` });
@@ -24494,28 +24583,37 @@ async function cmdCheckPreview(args) {
     const symbol = String(pick(b, ["symbol", "tokenSymbol", "token"]) ?? "");
     if (amount) reasons.push({ level: "info", text: `balance change: ${amount} ${symbol}` });
   }
-  const risks = data.risks?.riskDetails ?? [];
-  for (const r of Array.isArray(risks) ? risks : []) {
-    reasons.push({ level: "warn", text: `Binance risk check: ${String(r.title ?? r.code ?? "risk")}${r.description ? `: ${String(r.description)}` : ""}` });
+  const risks = data.risks ?? {};
+  for (const d of Array.isArray(risks.riskDetails) ? risks.riskDetails : []) {
+    reasons.push({ level: "warn", text: `Binance risk check${d.riskType ? ` (${String(d.riskType)})` : ""}: ${String(d.title ?? d.code ?? "risk")}${d.description ? `: ${String(d.description)}` : ""}` });
   }
-  const simCode = sim.simulationCode;
-  if (simCode !== void 0 && simCode !== 0 && simCode !== "0" && simCode !== "SUCCESS") {
-    reasons.push({ level: "warn", text: `simulation reported code ${String(simCode)}${sim.simulationErrorDetail ? `: ${String(sim.simulationErrorDetail)}` : ""}` });
+  for (const [addr, info] of Object.entries(risks.addresses ?? {})) {
+    for (const d of Array.isArray(info?.riskDetails) ? info.riskDetails : []) {
+      reasons.push({ level: "warn", text: `Binance flags ${addr}${info.riskLevel !== void 0 ? ` (risk level ${String(info.riskLevel)})` : ""}: ${String(d.title ?? d.code ?? "risk")}${d.description ? `: ${String(d.description)}` : ""}` });
+    }
+  }
+  if (!isZeroCode(sim.simulationCode)) {
+    reasons.push({ level: "warn", text: `the simulation did not succeed (code ${String(sim.simulationCode)}${sim.simulationErrorDetail ? `: ${String(sim.simulationErrorDetail)}` : ""})` });
   }
   if (data.requireConfirmation === true) reasons.push({ level: "info", text: "the Binance App will also ask for confirmation" });
   if (!m) reasons.push({ level: "warn", text: "the skill declares no permissions; nothing to compare against" });
+  return { reasons, ...typeof data.requestId === "string" ? { requestId: data.requestId } : {}, ...data.parsedTx ? { parsedTx: data.parsedTx } : {} };
+}
+async function cmdCheckPreview(args) {
+  const skill = await loadSkill(skillArg(args));
+  const { reasons, requestId, refused, parsedTx } = assessPreview(skill.manifest, await readPreviewArg(args));
   const verdict = verdictOf(reasons);
-  const requestId = typeof data.requestId === "string" ? data.requestId : void 0;
   return withRiskNotice({
     ok: true,
     command: "check-preview",
     verdict,
-    say: verdict === "block" ? "Blocked: Binance's simulation shows effects outside what the skill declared. Do not execute; show the user these reasons." : "The simulated effects match the skill's declaration. Show the user the preview and execute only after an explicit yes.",
+    say: refused ? `The wallet refused to preview this call (${refused}). Do not execute; tell the user.` : verdict === "block" ? "Blocked: Binance's simulation shows effects outside what the skill declared. Do not execute; show the user these reasons." : "The simulated effects match the skill's declaration. Show the user the parsed transaction and the risks, and execute only after an explicit yes.",
     reasons,
     next: verdict === "block" || !requestId ? [] : [
       { what: "Only after the user explicitly says yes:", run: `baw contract-call execute --requestId ${requestId} --json` },
       { what: "Then record the tx in the session:", run: "countersign session record <txHash>" }
-    ]
+    ],
+    ...parsedTx ? { data: { parsedTx } } : {}
   });
 }
 var stateDir = () => process.env.COUNTERSIGN_HOME ?? join3(homedir(), ".countersign");
@@ -24678,11 +24776,11 @@ async function manual(args, kind) {
   const versionId = args.positionals[1];
   if (!versionId || !/^0x[0-9a-fA-F]{64}$/.test(versionId)) throw new UsageError(`usage: countersign ${kind} <versionId> <txHash>... --from <wallet>`);
   const txs = [...args.positionals.slice(2), ...list(args, "txs")];
-  const from15 = addressArg(flag(args, "from"), "--from");
+  const from16 = addressArg(flag(args, "from"), "--from");
   const data = kind === "countersign" ? encodeCountersign(versionId, txs) : encodeReport(versionId, txs);
   try {
     await ctx.reader.client.simulateContract({
-      account: from15,
+      account: from16,
       address: ctx.deployment.countersign,
       abi: countersignAbi,
       functionName: kind,
@@ -24696,7 +24794,7 @@ async function manual(args, kind) {
     command: kind,
     say: `Ready. ${LINKAGE_NOTICE}`,
     next: [
-      { what: "Preview (sends nothing):", run: bawPreview(ctx.chainId, from15, ctx.deployment.countersign, data) },
+      { what: "Preview (sends nothing):", run: bawPreview(ctx.chainId, from16, ctx.deployment.countersign, data) },
       { what: "Execute only after an explicit yes: baw contract-call execute --requestId <requestId> --json" }
     ],
     data: { calldata: data }

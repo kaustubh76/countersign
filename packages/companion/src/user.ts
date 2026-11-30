@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { decodeFunctionData, encodeFunctionData, getAddress, isAddressEqual, zeroAddress, type Address, type Hex } from "viem";
+import { decodeFunctionData, encodeFunctionData, getAddress, isAddressEqual, parseUnits, zeroAddress, type Address, type Hex } from "viem";
 import {
   computeVersionId,
   countersignAbi,
@@ -384,42 +384,76 @@ async function readPreviewArg(args: Args): Promise<unknown> {
   return JSON.parse(text);
 }
 
-/** countersign check-preview --skill <dir> --preview <file|-|json>: compare Binance's simulation to the manifest. */
-export async function cmdCheckPreview(args: Args): Promise<Result> {
-  const skill = await loadSkill(skillArg(args));
-  const raw = (await readPreviewArg(args)) as Record<string, unknown>;
-  if (raw.success === false) {
-    const err = (raw.error ?? {}) as Record<string, unknown>;
-    return withRiskNotice({
-      ok: true,
-      command: "check-preview",
-      verdict: "block",
-      say: `The wallet refused to preview this call (${String(err.code ?? "")} ${String(err.name ?? err.message ?? "")}). Do not execute; tell the user.`,
-      reasons: [{ level: "block", text: String(err.message ?? "preview failed") }],
-    });
+const isZeroCode = (code: unknown): boolean => code === undefined || code === null || code === 0 || code === "SUCCESS" || /^0+$/.test(String(code));
+
+/** A token amount as base units: Binance reports allowances as decimals ("1000.0") with the token's decimals. */
+function baseUnits(amount: unknown, decimals: number | null, raw: boolean): bigint | null {
+  const s = typeof amount === "number" ? String(amount) : typeof amount === "string" ? amount.trim() : "";
+  if (!s) return null;
+  try {
+    if (raw) return /^[0-9]+$/.test(s) ? BigInt(s) : null;
+    return decimals === null ? null : parseUnits(s, decimals);
+  } catch {
+    return null;
   }
-  const data = ((raw.data ?? raw) as Record<string, unknown>) ?? {};
-  const sim = (data.simulationResult ?? {}) as Record<string, unknown>;
-  const m = skill.manifest;
+}
+
+/**
+ * Binance's simulation of a `baw contract-call preview` against the skill's manifest. The response format
+ * follows the Agentic Wallet skill's own reference (external-sign.md): `simulationResult.simulationCode` is
+ * "000000000" on success, allowance changes carry `tokenContract`, `spender` and an `amount` that is
+ * "unlimited" or a decimal in the token's units (`tokenDecimals`, or `tokenInfos[token].decimals`), and
+ * `risks` has transaction-level `riskDetails` plus per-address `addresses`.
+ */
+export function assessPreview(m: ParsedManifest | null, raw: unknown): { reasons: Reason[]; requestId?: string; refused?: string; parsedTx?: unknown } {
   const reasons: Reason[] = [];
+  const r = (raw ?? {}) as Record<string, unknown>;
+  if (r.success === false) {
+    const err = (r.error ?? {}) as Record<string, unknown>;
+    const refused = `${String(err.code ?? "")} ${String(err.name ?? "")}`.trim() || "preview failed";
+    reasons.push({ level: "block", text: `the wallet refused to preview this call (${refused}): ${String(err.message ?? "")}`.trim() });
+    return { reasons, refused };
+  }
+  const data = ((r.data ?? r) as Record<string, unknown>) ?? {};
+  const sim = (data.simulationResult ?? {}) as Record<string, unknown>;
+  const infos = (data.tokenInfos ?? {}) as Record<string, { decimals?: unknown; symbol?: unknown }>;
+  const infoFor = (token: string) => Object.entries(infos).find(([k]) => k.toLowerCase() === token.toLowerCase())?.[1];
+
+  if (data.parsedTx && typeof data.parsedTx === "object") {
+    reasons.push({ level: "info", text: `Binance parsed it as: ${JSON.stringify(data.parsedTx).slice(0, 220)}` });
+  }
 
   const allowances = Array.isArray(sim.allowanceChanges) ? (sim.allowanceChanges as Record<string, unknown>[]) : null;
   if (allowances === null) reasons.push({ level: "warn", text: "the preview did not include allowance changes; review the approvals by hand" });
   for (const a of allowances ?? []) {
-    const spender = pick(a, ["spender", "spenderAddress", "approveTo", "approvedAddress", "operator", "to"]);
-    const token = pick(a, ["token", "tokenAddress", "contractAddress", "asset", "address"]);
-    const amount = pick(a, ["amount", "value", "allowance", "newAllowance", "rawAmount", "approveAmount"]);
-    const unlimited = pick(a, ["isUnlimited", "isMax", "unlimited", "isInfinite"]) === true;
-    if (typeof spender !== "string" || typeof token !== "string") {
-      reasons.push({ level: "warn", text: `allowance change in an unrecognised format: ${JSON.stringify(a).slice(0, 160)}` });
+    const spender = pick(a, ["spender", "spenderAddress", "approveTo", "approvedAddress", "operator"]);
+    const token = pick(a, ["tokenContract", "token", "tokenAddress", "contractAddress", "asset"]);
+    if (typeof spender !== "string" || typeof token !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(spender) || !/^0x[0-9a-fA-F]{40}$/.test(token)) {
+      reasons.push({ level: "warn", text: `allowance change in an unrecognised format, check it by hand: ${JSON.stringify(a).slice(0, 160)}` });
       continue;
     }
-    if (unlimited) reasons.push({ level: "block", text: `simulation shows an approval with no cap to ${spender}` });
+    const rawKey = a.rawAmount !== undefined && a.rawAmount !== null;
+    const amount = rawKey ? a.rawAmount : pick(a, ["amount", "value", "allowance", "newAllowance", "approveAmount"]);
+    const unlimited =
+      pick(a, ["isUnlimited", "isMax", "unlimited", "isInfinite"]) === true || (typeof amount === "string" && /^(unlimited|infinite|max)$/i.test(amount.trim()));
+    const symbol = String(a.tokenSymbol ?? infoFor(token)?.symbol ?? "");
+    if (unlimited) reasons.push({ level: "block", text: `simulation shows an approval with no cap${symbol ? ` on ${symbol}` : ""} to ${spender}` });
     const flow = m?.onchain.flows.find((f) => f.kind === 0 && isAddressEqual(f.token, token as Address) && isAddressEqual(f.counterparty, spender as Address));
-    if (!flow) reasons.push({ level: "block", text: `simulation shows an approval to ${spender}, which the skill did not declare` });
-    else if (typeof amount === "string" && /^[0-9]+$/.test(amount) && BigInt(amount) > flow.cap) {
-      reasons.push({ level: "block", text: `simulated approval ${amount} exceeds the declared cap ${flow.cap}` });
-    } else reasons.push({ level: "ok", text: `approval to ${label(m, spender as Address)} is declared` });
+    if (!flow) {
+      reasons.push({ level: "block", text: `simulation shows an approval${symbol ? ` of ${symbol}` : ""} to ${spender}, which the skill did not declare` });
+      continue;
+    }
+    if (unlimited) continue;
+    const decimalsRaw = pick(a, ["tokenDecimals", "decimals"]) ?? infoFor(token)?.decimals;
+    const decimals = decimalsRaw === undefined || decimalsRaw === null || !Number.isInteger(Number(decimalsRaw)) ? null : Number(decimalsRaw);
+    const units = baseUnits(amount, decimals, rawKey);
+    if (units === null) {
+      reasons.push({ level: "warn", text: `approval of ${String(amount)} ${symbol} to ${label(m, spender as Address)}: could not compare it with the declared cap (unknown token decimals); check it by hand` });
+    } else if (units > flow.cap) {
+      reasons.push({ level: "block", text: `simulated approval of ${String(amount)} ${symbol} exceeds the declared cap (${flow.cap} base units)` });
+    } else {
+      reasons.push({ level: "ok", text: `approval of ${String(amount)} ${symbol} to ${label(m, spender as Address)} is within the declared cap` });
+    }
   }
   const authority = Array.isArray(sim.authorityChanges) ? (sim.authorityChanges as unknown[]) : [];
   if (authority.length) reasons.push({ level: "block", text: `simulation shows ${authority.length} authority/permission change(s) on the wallet` });
@@ -429,27 +463,37 @@ export async function cmdCheckPreview(args: Args): Promise<Result> {
     const symbol = String(pick(b, ["symbol", "tokenSymbol", "token"]) ?? "");
     if (amount) reasons.push({ level: "info", text: `balance change: ${amount} ${symbol}` });
   }
-  const risks = ((data.risks as Record<string, unknown>)?.riskDetails ?? []) as Record<string, unknown>[];
-  for (const r of Array.isArray(risks) ? risks : []) {
-    reasons.push({ level: "warn", text: `Binance risk check: ${String(r.title ?? r.code ?? "risk")}${r.description ? `: ${String(r.description)}` : ""}` });
+  const risks = (data.risks ?? {}) as { riskDetails?: unknown; addresses?: unknown };
+  for (const d of Array.isArray(risks.riskDetails) ? (risks.riskDetails as Record<string, unknown>[]) : []) {
+    reasons.push({ level: "warn", text: `Binance risk check${d.riskType ? ` (${String(d.riskType)})` : ""}: ${String(d.title ?? d.code ?? "risk")}${d.description ? `: ${String(d.description)}` : ""}` });
   }
-  const simCode = sim.simulationCode;
-  if (simCode !== undefined && simCode !== 0 && simCode !== "0" && simCode !== "SUCCESS") {
-    reasons.push({ level: "warn", text: `simulation reported code ${String(simCode)}${sim.simulationErrorDetail ? `: ${String(sim.simulationErrorDetail)}` : ""}` });
+  for (const [addr, info] of Object.entries((risks.addresses ?? {}) as Record<string, { riskLevel?: unknown; riskDetails?: unknown }>)) {
+    for (const d of Array.isArray(info?.riskDetails) ? (info.riskDetails as Record<string, unknown>[]) : []) {
+      reasons.push({ level: "warn", text: `Binance flags ${addr}${info.riskLevel !== undefined ? ` (risk level ${String(info.riskLevel)})` : ""}: ${String(d.title ?? d.code ?? "risk")}${d.description ? `: ${String(d.description)}` : ""}` });
+    }
+  }
+  if (!isZeroCode(sim.simulationCode)) {
+    reasons.push({ level: "warn", text: `the simulation did not succeed (code ${String(sim.simulationCode)}${sim.simulationErrorDetail ? `: ${String(sim.simulationErrorDetail)}` : ""})` });
   }
   if (data.requireConfirmation === true) reasons.push({ level: "info", text: "the Binance App will also ask for confirmation" });
   if (!m) reasons.push({ level: "warn", text: "the skill declares no permissions; nothing to compare against" });
+  return { reasons, ...(typeof data.requestId === "string" ? { requestId: data.requestId } : {}), ...(data.parsedTx ? { parsedTx: data.parsedTx } : {}) };
+}
 
+/** countersign check-preview --skill <dir> --preview <file|-|json>: compare Binance's simulation to the manifest. */
+export async function cmdCheckPreview(args: Args): Promise<Result> {
+  const skill = await loadSkill(skillArg(args));
+  const { reasons, requestId, refused, parsedTx } = assessPreview(skill.manifest, await readPreviewArg(args));
   const verdict = verdictOf(reasons);
-  const requestId = typeof data.requestId === "string" ? data.requestId : undefined;
   return withRiskNotice({
     ok: true,
     command: "check-preview",
     verdict,
-    say:
-      verdict === "block"
+    say: refused
+      ? `The wallet refused to preview this call (${refused}). Do not execute; tell the user.`
+      : verdict === "block"
         ? "Blocked: Binance's simulation shows effects outside what the skill declared. Do not execute; show the user these reasons."
-        : "The simulated effects match the skill's declaration. Show the user the preview and execute only after an explicit yes.",
+        : "The simulated effects match the skill's declaration. Show the user the parsed transaction and the risks, and execute only after an explicit yes.",
     reasons,
     next:
       verdict === "block" || !requestId
@@ -458,6 +502,7 @@ export async function cmdCheckPreview(args: Args): Promise<Result> {
             { what: "Only after the user explicitly says yes:", run: `baw contract-call execute --requestId ${requestId} --json` },
             { what: "Then record the tx in the session:", run: "countersign session record <txHash>" },
           ],
+    ...(parsedTx ? { data: { parsedTx } } : {}),
   });
 }
 

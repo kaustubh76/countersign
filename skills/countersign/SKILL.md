@@ -38,7 +38,10 @@ It prints `baw contract-call preview` commands. The user decides every `execute`
 ```sh
 baw wallet address --json        # use the entry for binanceChainId 56
 baw wallet agent-id --json       # countersigning needs claimed: true
+baw wallet settings --json       # devMode.enabled must be true before any contract-call preview
 ```
+
+Countersign, report and register are contract calls, so they need Developer Mode. If it is off or expired, tell the user to turn it on in the Binance App (Agentic Wallet → Settings → Developer Mode) and wait.
 
 ## 1. Before installing or first using a skill
 
@@ -99,7 +102,7 @@ node scripts/countersign.mjs session record <txHash> --json            # contrac
 node scripts/countersign.mjs session record <txHash> --builtin --json  # swaps, sends and other built-in wallet actions
 ```
 
-If `execute` returned `PENDING_CONFIRMATION`, find the hash afterwards with `baw wallet tx-history --type confirmed --json`.
+If `execute` returned `PENDING_CONFIRMATION`, the user approves it in the Binance App. It shows under `baw wallet tx-history --type pending --json` until then; once confirmed, take its hash from `baw wallet tx-history --type confirmed --json` and record it.
 
 At the end:
 
