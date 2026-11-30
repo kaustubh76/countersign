@@ -70,6 +70,14 @@
     - **Stretch goals**: several attesters (`setAttester(address,bool)`); the GuardedExecutor (opt-in ERC-2771 forwarder; calls outside the manifest revert on-chain); W1 "established" countersigners (Agent ID age isn't used: the registry stores no mint time).
     - **Web**: versions with incidents rank last; stats add `uniqueAgents.union` and `totals.attested`; the badge adds "red-line ✓"; /docs "How it fits" (the Excalidraw lanes, with its legend colours) and the Red-Line rules.
     - Checked against a live local chain: the site shows union 4, attested 1, the report matching the chain, a guarded anchor.
+  - **Nov 30, "what is really left" round** (user: "do you really think only mainnet funding is left?" It wasn't). Closed:
+    - **check-preview** now reads Binance's *documented* preview format: `simulationCode` "000000000" is success; allowances use `tokenContract` and amounts that are "unlimited" or decimals (scaled by `tokenDecimals` / `tokenInfos`); address risks are surfaced. Before this, every real preview would have warned and approval caps would have been skipped. Fixtures are Binance's documented examples, **not yet a captured real preview**.
+    - **Anchors without `owner()`**: 30 of 34 contracts used by public hackathon skills have none, so their users could never be counted. The registry now also accepts an AccessControl admin, or the proven deployer (`endorseAnchorAsDeployer`, CREATE address from the deployment nonce); `countersign endorse --creation-tx`. e2e step 17.
+    - **Install path verified**: `npx skills add` installs a byte-identical skill (same content hash). `scripts/install-check.sh` repeats it.
+    - **Deploy-day kit**: `scripts/deploy-mainnet.sh` (dry run by default; broadcast only with `--broadcast` and `CONFIRM_MAINNET=yes`), the BscScan form inputs in `notes/verify/`, `scripts/patch-deployments.mjs`.
+    - **Onboarding prep**: all 18 public skills scanned (14 with no failing red line); a private outreach draft per team in `notes/outreach-drafts-2026-11-30.md`; `notes/user-kit.md` refreshed.
+    - **RL4 on /check's local-folder mode** via `POST /api/v1/contracts` (addresses only; files stay in the browser).
+  - **Still not proven** (needs the user's paired `baw`): a real `baw contract-call preview` through `check-preview` (kill criterion #1), and one real session with the Agentic Wallet end to end. Comparing preview balance changes with declared caps waits on that real preview.
 - [ ] **M5** Nov 27–Dec 6: genuine onboarding. Unique Agent ID gates: 10 by Dec 1, 20 by Dec 4, 30 by Dec 6.
 - [~] **M6** Dec 4–7.
   - [x] README, threat model, manifest spec and hash spec.
@@ -84,11 +92,12 @@
 
 ```sh
 export PATH="$HOME/.foundry/bin:$HOME/Library/pnpm:$PATH"
-(cd contracts && forge test)                                                  # 32 tests
+(cd contracts && forge test)                                                  # 46 tests
 (cd contracts && RUN_FORK_TESTS=true forge test --match-path 'test/fork/*')   # real Agent ID on BSC
-pnpm -r test                                                                  # 183 tests (core 61, redline 54, web 60, companion 8)
+pnpm -r test                                                                  # 190 tests (core 61, redline 54, web 60, companion 15)
 RUN_NET_TESTS=1 pnpm --filter @countersign/redline test                       # RL4 live on BSC contracts (Sourcify)
-scripts/e2e-local.sh                                                          # 16 steps on anvil
+scripts/e2e-local.sh                                                          # 17 steps on anvil
+scripts/install-check.sh                                                      # the published skill installs byte-identical
 ```
 
 ## Deployed (BSC mainnet, chain 56)
@@ -116,6 +125,14 @@ The Nov 28 dry run (`forge script script/Deploy.s.sol`) produced exactly these t
 
 ## Waiting on the user
 
+Full steps are in `notes/user-kit.md`. In order of urgency:
+1. **Pair `baw`, turn on Developer Mode, run the two preview-only checks** and paste the JSON (closes kill criterion #1; becomes the real `check-preview` fixture).
+2. **Fund the keys and say go** (`scripts/deploy-mainnet.sh`).
+3. **Send the outreach drafts privately**, one per team.
+4. Record the demo before Dec 8 02:30 UTC; submit Dec 8 evening IST.
+
+Earlier notes:
+
 - Fund the deployer (≈0.005 BNB) and the attester (≈0.002 BNB). On Nov 27 the user said funding isn't available yet.
 - Verification path: Etherscan's free API no longer covers BNB Chain (Etherscan KB, late 2025), so a free `ETHERSCAN_API_KEY` won't verify on BscScan. Plan: `forge verify-contract --verifier sourcify` (keyless), and BscScan's free web "Verify & Publish" with the standard-JSON input. A paid key is optional.
 - Pair `baw`, enable Developer Mode, and run the 2 preview-only checks (`notes/user-kit.md`).
@@ -136,9 +153,9 @@ The Nov 28 dry run (`forge script script/Deploy.s.sol`) produced exactly these t
 ## Next action
 
 Mainnet deploy, as soon as the deployer is funded and the user says go:
-1. `forge script script/Deploy.s.sol --rpc-url bsc --broadcast` (three contracts, ≈0.0003 BNB).
-2. Verify all three on Sourcify (`forge verify-contract --verifier sourcify`, keyless) and on BscScan (web form, standard-JSON input).
-3. Fill `DEPLOYMENTS[56]` (with `guardedExecutor`), rebuild the bundle and commit. The site switches from "launching" to live numbers on the next push. **The bundle is part of our skill's content hash: freeze it before registering.**
+1. `scripts/deploy-mainnet.sh` (dry run), then `CONFIRM_MAINNET=yes scripts/deploy-mainnet.sh --broadcast`. It deploys the three contracts (≈0.0003 BNB), verifies them on Sourcify, writes `DEPLOYMENTS[56]`, rebuilds the bundle and runs the tests.
+2. Commit and push, then `scripts/install-check.sh`. **The bundle is part of our skill's content hash: it is frozen from here on.**
+3. BscScan: upload `notes/verify/*.standard-input.json` in the web form (v0.8.30).
 4. Register our skill from kausty.ai via `baw`, using `--uri https://github.com/kaustubh76/countersign/tree/<commit>/skills/countersign`. Then endorse the anchor from the deployer.
 5. Attest it: `pnpm attest <versionId> --from 0x42e7487714AEC6844BC0CE49E7de8F5225fF9C30` (RL4 reads our contracts from Sourcify). Commit and push the report, then send the printed `cast send` from the attester key, after the user's go-ahead.
 
