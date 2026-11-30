@@ -13,7 +13,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAddress, type Address } from "viem";
-import { createReader, fetchGithubSkill, HARMFUL_REDLINE_RULES, MANIFEST_FILE, parseManifest, rpcUrlsFromEnv, type ParsedManifest } from "@countersign/core";
+import { createReader, fetchGithubSkill, HARMFUL_REDLINE_RULES, MANIFEST_FILE, parseManifest, rpcUrlsFromEnv, type ParsedManifest, type SkillFile } from "@countersign/core";
 import { checkSkill, contractCandidates, type RedlineReport } from "@countersign/redline";
 import { analyzeContracts } from "@countersign/redline/sources";
 
@@ -45,6 +45,83 @@ async function headCommit(t: Target): Promise<string> {
   return ((await res.json()) as { sha: string }).sha;
 }
 
+/** Network calls to GitHub fail now and then; try three times before giving up. */
+async function retry<T>(f: () => Promise<T>, tries = 3): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await f();
+    } catch (e) {
+      if (i >= tries) throw e;
+      await new Promise((r) => setTimeout(r, 1500 * i));
+    }
+  }
+}
+
+const GH_HEADERS = { accept: "application/vnd.github+json", ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}) };
+
+/** For big or slow repos: only the skill's own folder, file by file, through the GitHub API. */
+async function fetchFolderViaApi(t: Target, commit: string): Promise<SkillFile[]> {
+  const res = await fetch(`https://api.github.com/repos/${t.owner}/${t.repo}/git/trees/${commit}?recursive=1`, { headers: GH_HEADERS, signal: AbortSignal.timeout(60_000) });
+  if (!res.ok) throw new Error(`GitHub tree ${res.status}`);
+  const tree = ((await res.json()) as { tree: { path: string; type: string; size?: number }[] }).tree;
+  const prefix = t.path ? `${t.path.replace(/\/+$/, "")}/` : "";
+  const blobs = tree.filter((e) => e.type === "blob" && e.path.startsWith(prefix) && (e.size ?? 0) < 2_000_000).slice(0, 400);
+  if (!blobs.length) throw new Error(`no files under "${t.path}"`);
+  const files: SkillFile[] = [];
+  for (let i = 0; i < blobs.length; i += 8) {
+    // a few at a time: hundreds of parallel connections get reset
+    files.push(
+      ...(await Promise.all(
+        blobs.slice(i, i + 8).map((b) =>
+          retry(async () => {
+            const r = await fetch(`https://raw.githubusercontent.com/${t.owner}/${t.repo}/${commit}/${b.path}`, { signal: AbortSignal.timeout(60_000) });
+            if (!r.ok) throw new Error(`raw ${b.path}: ${r.status}`);
+            return { path: b.path.slice(prefix.length), bytes: new Uint8Array(await r.arrayBuffer()) };
+          }),
+        ),
+      )),
+    );
+  }
+  return files;
+}
+
+/** Infrastructure the skill calls but does not own; left out of the "your contracts" link. */
+const INFRA = /^(Pancake|SmartRouter|SwapRouter|BEP20|Seaport|VBep20|Unitroller|TransparentUpgradeableProxy$)/;
+
+function draftFor(r: Row): string {
+  if (r.error) return `### ${r.skill}
+
+Not scanned (${r.error}). Run it by hand before writing.
+`;
+  const own = r.contracts.filter((c) => !INFRA.test(c.name)).map((c) => c.address);
+  const link = `https://countersign-proof.vercel.app/check?uri=${r.uri}${own.length ? `&contracts=${own.join(",")}` : ""}`;
+  const fails = [...r.harmful, ...r.other];
+  const lines = [
+    `### ${r.skill}`,
+    "",
+    "> Send privately (DM, email, Telegram). Never as a public issue or comment: it names findings.",
+    "",
+    "Hi! We built COUNTERSIGN for the Agent ID hackathon. It gives your skill a free Red-Line pre-check against the hackathon's red lines, and a badge that counts the Agent ID holders who really used your skill from their own wallet (bots can't raise it).",
+    "",
+    `We ran the check on your skill at \`${r.uri.split("/tree/")[1]?.slice(0, 7) ?? "HEAD"}\`. Only you get this:`,
+    fails.length
+      ? `- It fails ${fails.join(", ")}. The exact file and line are on the link below, so you can fix it before judging.`
+      : "- It passes every red line we check.",
+    ...(r.contracts.filter((c) => !INFRA.test(c.name)).map(
+      (c) =>
+        `- ${c.name === "?" ? "contract" : c.name} ${c.address}: ${c.status.startsWith("verified") ? "verified source" : "we couldn't read verified source (verify it on Sourcify, free, no key)"}${c.undisclosed.length ? `; its owner can ${c.undisclosed.join(", ")}, and your SKILL.md doesn't say so (red line 4)` : ""}.`,
+    )),
+    "",
+    `See it: ${link}`,
+    "",
+    "To get your users counted (about 10 minutes): add a countersign.json (builder at https://countersign-proof.vercel.app/authors), mark your contract as the anchor, and register from your Agent ID wallet. If your contract has no owner(), the key that deployed it endorses it afterwards: `countersign endorse <versionId> 0 --creation-tx <your deploy tx>`. When the check passes, ask for a free on-chain Red-Line attestation.",
+    "",
+    "No incentives, nothing to sign for us; your users countersign only after really using your skill.",
+    "",
+  ];
+  return lines.join("\n");
+}
+
 interface Row {
   skill: string;
   uri: string;
@@ -65,9 +142,9 @@ async function main(): Promise<void> {
   for (const t of targets) {
     const skill = `${t.owner}/${t.repo}${t.path ? `/${t.path}` : ""}`;
     try {
-      const commit = t.commit ?? (await headCommit(t));
+      const commit = t.commit ?? (await retry(() => headCommit(t)));
       const uri = `https://github.com/${t.owner}/${t.repo}/tree/${commit}${t.path ? `/${t.path}` : ""}`;
-      const files = await fetchGithubSkill(uri);
+      const files = await retry(() => fetchGithubSkill(uri), 2).catch(() => fetchFolderViaApi(t, commit));
       const mf = files.find((f) => f.path === MANIFEST_FILE);
       let manifest: ParsedManifest | null = null;
       try {
@@ -130,7 +207,12 @@ async function main(): Promise<void> {
   ].join("\n");
   await writeFile(`${out}.md`, md);
   await writeFile(`${out}.json`, `${JSON.stringify({ date, rows, reports }, null, 2)}\n`);
-  process.stdout.write(`wrote ${out}.md and .json (private)\n`);
+  const drafts = join(ROOT, "notes", `outreach-drafts-${date}.md`);
+  await writeFile(
+    drafts,
+    [`# Outreach drafts, ${date} (PRIVATE)`, "", "One message per team, from its own result. Send each privately, never publicly. No incentives.", "", ...rows.map(draftFor)].join("\n"),
+  );
+  process.stdout.write(`wrote ${out}.md, .json and ${drafts} (private)\n`);
 }
 
 main().catch((e: unknown) => {
