@@ -38,6 +38,10 @@ export function encodeEndorseAnchor(versionId: Hex, targetIndex: number): Hex {
   return encodeFunctionData({ abi: skillRegistryAbi, functionName: "endorseAnchor", args: [versionId, targetIndex] });
 }
 
+export function encodeEndorseAnchorAsDeployer(versionId: Hex, targetIndex: number, deployNonce: bigint): Hex {
+  return encodeFunctionData({ abi: skillRegistryAbi, functionName: "endorseAnchorAsDeployer", args: [versionId, targetIndex, deployNonce] });
+}
+
 export function encodeAttest(
   versionId: Hex,
   rulesChecked: number,

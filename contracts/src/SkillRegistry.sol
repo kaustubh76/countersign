@@ -60,6 +60,7 @@ contract SkillRegistry is ISkillRegistry, AgentIdGated, Ownable2Step {
     uint8 public constant CALL_CODE_CHANGED = 5;
 
     bytes4 private constant OWNER_SELECTOR = 0x8da5cb5b; // owner()
+    bytes4 private constant HAS_ROLE_SELECTOR = 0x91d14854; // hasRole(bytes32,address)
     uint256 private constant OWNER_PROBE_GAS = 50_000;
 
     /// @notice A contract the skill calls, as declared by the author.
@@ -169,6 +170,7 @@ contract SkillRegistry is ISkillRegistry, AgentIdGated, Ownable2Step {
     error NotAnchor(uint256 targetIndex);
     error AlreadyEndorsed(uint256 targetIndex);
     error NotTargetOwner(address target);
+    error NotDeployer(address target);
     error NotAttester();
     error BadRuleMask(uint32 rulesChecked, uint32 rulesPassed);
     error NoAttestation(bytes32 versionId);
@@ -202,18 +204,22 @@ contract SkillRegistry is ISkillRegistry, AgentIdGated, Ownable2Step {
         _storeFlows(versionId, flows);
     }
 
-    /// @notice Endorse an ANCHOR target as the owner of that contract (when the owner is not the
-    ///         registrant). Proves that the author controls the contract that countersigns must touch.
+    /// @notice Endorse an ANCHOR target as its controller: the contract's `owner()`, or an AccessControl
+    ///         default admin (`hasRole(0x00, caller)`). Proves that the author controls the contract that
+    ///         countersigns must touch.
     function endorseAnchor(bytes32 versionId, uint8 targetIndex) external {
-        if (_versions[versionId].registeredBlock == 0) revert UnknownVersion(versionId);
-        Target[] storage targets = _targets[versionId];
-        if (targetIndex >= targets.length) revert BadIndex(targetIndex);
-        Target storage t = targets[targetIndex];
-        if (t.flags & ANCHOR == 0) revert NotAnchor(targetIndex);
-        if (t.endorser != address(0)) revert AlreadyEndorsed(targetIndex);
-        if (_probeOwner(t.target) != msg.sender) revert NotTargetOwner(t.target);
-        t.endorser = msg.sender;
-        emit AnchorEndorsed(versionId, targetIndex, msg.sender);
+        Target storage t = _unendorsedAnchor(versionId, targetIndex);
+        if (!_controls(t.target, msg.sender)) revert NotTargetOwner(t.target);
+        _endorse(versionId, targetIndex, t);
+    }
+
+    /// @notice Endorse an ANCHOR target as the account that deployed it, for contracts with no owner or
+    ///         admin role. The proof is the CREATE address itself: `target` must equal the address derived
+    ///         from the caller and `deployNonce` (the nonce of the deployment transaction).
+    function endorseAnchorAsDeployer(bytes32 versionId, uint8 targetIndex, uint64 deployNonce) external {
+        Target storage t = _unendorsedAnchor(versionId, targetIndex);
+        if (computeCreateAddress(msg.sender, deployNonce) != t.target) revert NotDeployer(t.target);
+        _endorse(versionId, targetIndex, t);
     }
 
     /// @notice Record the result of the open-source Red-Line Check for a version. Enabled attesters only;
@@ -358,6 +364,26 @@ contract SkillRegistry is ISkillRegistry, AgentIdGated, Ownable2Step {
         return (_page(list, offset, limit), list.length);
     }
 
+    /// @notice The address CREATE gives a contract deployed by `deployer` at `nonce` (RLP-encoded, as the
+    ///         EVM does). Used by `endorseAnchorAsDeployer`; exposed so clients can cross-check.
+    function computeCreateAddress(address deployer, uint64 nonce) public pure returns (address) {
+        bytes memory rlp;
+        // casts below are safe: each branch only runs when the nonce fits the narrower type
+        // forge-lint: disable-start(unsafe-typecast)
+        if (nonce == 0) rlp = abi.encodePacked(bytes1(0xd6), bytes1(0x94), deployer, bytes1(0x80));
+        else if (nonce < 0x80) rlp = abi.encodePacked(bytes1(0xd6), bytes1(0x94), deployer, uint8(nonce));
+        else if (nonce <= 0xff) rlp = abi.encodePacked(bytes1(0xd7), bytes1(0x94), deployer, bytes1(0x81), uint8(nonce));
+        else if (nonce <= 0xffff) rlp = abi.encodePacked(bytes1(0xd8), bytes1(0x94), deployer, bytes1(0x82), uint16(nonce));
+        else if (nonce <= 0xffffff) rlp = abi.encodePacked(bytes1(0xd9), bytes1(0x94), deployer, bytes1(0x83), uint24(nonce));
+        else if (nonce <= 0xffffffff) rlp = abi.encodePacked(bytes1(0xda), bytes1(0x94), deployer, bytes1(0x84), uint32(nonce));
+        else if (nonce <= 0xffffffffff) rlp = abi.encodePacked(bytes1(0xdb), bytes1(0x94), deployer, bytes1(0x85), uint40(nonce));
+        else if (nonce <= 0xffffffffffff) rlp = abi.encodePacked(bytes1(0xdc), bytes1(0x94), deployer, bytes1(0x86), uint48(nonce));
+        else if (nonce <= 0xffffffffffffff) rlp = abi.encodePacked(bytes1(0xdd), bytes1(0x94), deployer, bytes1(0x87), uint56(nonce));
+        else rlp = abi.encodePacked(bytes1(0xde), bytes1(0x94), deployer, bytes1(0x88), nonce);
+        return address(uint160(uint256(keccak256(rlp))));
+        // forge-lint: disable-end(unsafe-typecast)
+    }
+
     /// @notice The exact hashes register() would compute. Lets clients cross-check their ABI encoding.
     function computeVersionId(
         bytes32 contentHash,
@@ -423,7 +449,7 @@ contract SkillRegistry is ISkillRegistry, AgentIdGated, Ownable2Step {
                 if (targets[j].target == t.target) revert DuplicateTarget(t.target);
             }
             address endorser;
-            if ((t.flags & ANCHOR) != 0 && _probeOwner(t.target) == msg.sender) endorser = msg.sender;
+            if ((t.flags & ANCHOR) != 0 && _controls(t.target, msg.sender)) endorser = msg.sender;
             stored.push(
                 Target({
                     target: t.target,
@@ -461,6 +487,43 @@ contract SkillRegistry is ISkillRegistry, AgentIdGated, Ownable2Step {
             if (f.cap == type(uint256).max) revert UnlimitedCap(f.token, f.counterparty);
             stored.push(f);
         }
+    }
+
+    function _unendorsedAnchor(bytes32 versionId, uint8 targetIndex) private view returns (Target storage t) {
+        if (_versions[versionId].registeredBlock == 0) revert UnknownVersion(versionId);
+        Target[] storage targets = _targets[versionId];
+        if (targetIndex >= targets.length) revert BadIndex(targetIndex);
+        t = targets[targetIndex];
+        if (t.flags & ANCHOR == 0) revert NotAnchor(targetIndex);
+        if (t.endorser != address(0)) revert AlreadyEndorsed(targetIndex);
+    }
+
+    function _endorse(bytes32 versionId, uint8 targetIndex, Target storage t) private {
+        t.endorser = msg.sender;
+        emit AnchorEndorsed(versionId, targetIndex, msg.sender);
+    }
+
+    /// @dev The account controls the target: it is `owner()`, or holds AccessControl's default admin role.
+    function _controls(address target, address account) private view returns (bool) {
+        return _probeOwner(target) == account || _probeAdmin(target, account);
+    }
+
+    /// @dev `hasRole(0x00, account)`, read without trusting the target: bounded gas, 32 bytes, must be exactly 1.
+    function _probeAdmin(address target, address account) private view returns (bool) {
+        bool ok;
+        uint256 size;
+        uint256 word;
+        bytes4 selector = HAS_ROLE_SELECTOR;
+        assembly ("memory-safe") {
+            let ptr := mload(0x40)
+            mstore(ptr, selector)
+            mstore(add(ptr, 4), 0)
+            mstore(add(ptr, 36), account)
+            ok := staticcall(OWNER_PROBE_GAS, target, ptr, 68, ptr, 32)
+            size := returndatasize()
+            word := mload(ptr)
+        }
+        return ok && size >= 32 && word == 1;
     }
 
     function _setAttester(address account, bool enabled) private {

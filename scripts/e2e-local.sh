@@ -191,4 +191,38 @@ rm -rf "$D"
 GOUT=$($CLI check-call --skill "$WORK/guarded-skill" --to "$GAPP" --data "$(cast calldata 'ping()')" --from "$DAVE" --guarded $COMMON)
 echo "$GOUT" | json 'o.next[0].run' | grep -qi -- "--to $EXEC" && pass "check-call --guarded prints the preview routed through the GuardedExecutor" || { echo "$GOUT"; fail "guarded route"; }
 
+echo "17. an anchor with no owner() (most hackathon contracts): its deployer endorses it, then countersigns count"
+DOUT=$(cd "$ROOT/contracts" && forge create test/mocks/Targets.sol:PlainTarget --rpc-url "$RPC" --private-key "$DAVE_PK" --broadcast 2>/dev/null)
+NOAPP=$(echo "$DOUT" | awk '/Deployed to:/{print $3}'); NOTX=$(echo "$DOUT" | awk '/Transaction hash:/{print $3}')
+[ -n "$NOAPP" ] && [ -n "$NOTX" ] || fail "forge create PlainTarget"
+mkdir -p "$WORK/noowner-skill"
+cat > "$WORK/noowner-skill/SKILL.md" <<MD
+---
+name: demo-noowner
+description: Pings a contract that has no owner, like most hackathon contracts.
+license: MIT
+---
+Calls ping() on $NOAPP. Show the user every preview and wait for an explicit yes before executing.
+MD
+cat > "$WORK/noowner-skill/countersign.json" <<JSON
+{ "schema": "countersign.manifest/v1", "chainId": 31337, "publisher": "$BOB", "name": "demo-noowner",
+  "targets": [ { "address": "$NOAPP", "label": "No-owner app", "anchor": true, "functions": ["ping()"] } ] }
+JSON
+OUT=$($CLI register "$WORK/noowner-skill" --uri "https://github.com/example/demo/tree/0123abcd/noowner-skill" $COMMON) || { echo "$OUT"; fail "register must not block an anchor with no owner"; }
+echo "$OUT" | json 'o.reasons.map(r=>r.text).join("\n")' | grep -q "has no owner(): after registration, the account that deployed it endorses it" \
+  && pass "register explains the deployer route instead of blocking" || { echo "$OUT"; fail "deployer route"; }
+NVERSION=$(echo "$OUT" | json 'o.data.versionId')
+cast send --rpc-url "$RPC" --private-key "$BOB_PK" "$REG" "$(echo "$OUT" | json 'o.data.calldata')" >/dev/null || fail "register no-owner tx"
+EOUT=$($CLI endorse "$NVERSION" 0 --creation-tx "$NOTX" $COMMON) || { echo "$EOUT"; fail "endorse --creation-tx"; }
+cast send --rpc-url "$RPC" --private-key "$DAVE_PK" "$REG" "$(echo "$EOUT" | json 'o.data.calldata')" >/dev/null || fail "endorseAnchorAsDeployer tx"
+cast call --rpc-url "$RPC" "$REG" 'getManifest(bytes32)((address,uint96,address,uint8,address,bytes32)[],(uint8,bytes4)[],(address,address,uint8,uint256)[])' "$NVERSION" | grep -qi "$DAVE" \
+  && pass "the deployer endorsed the anchor, proven on-chain from its deployment nonce" || fail "deployer endorsement"
+$CLI session start --skill "$WORK/noowner-skill" --wallet "$CAROL" $COMMON >/dev/null
+NTX=$(cast send --rpc-url "$RPC" --private-key "$CAROL_PK" "$NOAPP" 'ping()' --json | json 'o.transactionHash')
+$CLI session record "$NTX" --json >/dev/null
+OUT=$($CLI session end $COMMON)
+cast send --rpc-url "$RPC" --private-key "$CAROL_PK" "$CS" "$(echo "$OUT" | json 'o.data && o.data.calldata || ""')" >/dev/null || { echo "$OUT"; fail "countersign no-owner"; }
+$CLI session clear >/dev/null
+[ "$($CLI status "$NVERSION" $COMMON $LOCAL | json 'o.data.report.countersigns.counted')" = "1" ] && pass "a countersign on it counts" || fail "no-owner count"
+
 echo "e2e: all checks passed"

@@ -91,3 +91,18 @@ contract GuardedTarget {
         }
     }
 }
+
+/// @notice An anchor with no owner(), controlled through AccessControl's default admin role.
+contract RoleTarget {
+    address public immutable ADMIN;
+
+    constructor(address admin) {
+        ADMIN = admin;
+    }
+
+    function hasRole(bytes32 role, address account) external view returns (bool) {
+        return role == bytes32(0) && account == ADMIN;
+    }
+
+    function ping() external {}
+}

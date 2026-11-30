@@ -1,7 +1,8 @@
-import { getAddress, isAddressEqual, zeroAddress, type Address, type Hex } from "viem";
+import { getAddress, getContractAddress, isAddressEqual, zeroAddress, type Address, type Hash, type Hex } from "viem";
 import {
   computeVersionId,
   encodeEndorseAnchor,
+  encodeEndorseAnchorAsDeployer,
   encodeRegister,
   FLAG_ANCHOR,
   readAgentId,
@@ -17,7 +18,18 @@ import { loadSkill, type LoadedSkill } from "./skill.js";
 
 const OWNER_ABI = [
   { type: "function", name: "owner", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+  { type: "function", name: "hasRole", stateMutability: "view", inputs: [{ type: "bytes32" }, { type: "address" }], outputs: [{ type: "bool" }] },
 ] as const;
+const ADMIN_ROLE = `0x${"0".repeat(64)}` as Hex;
+
+/** AccessControl's default admin: SkillRegistry also accepts it as the anchor's controller. */
+async function isAdmin(ctx: Context, target: Address, account: Address): Promise<boolean> {
+  try {
+    return await ctx.reader.client.readContract({ address: target, abi: OWNER_ABI, functionName: "hasRole", args: [ADMIN_ROLE, account] });
+  } catch {
+    return false;
+  }
+}
 
 async function ownerOf(ctx: Context, target: Address): Promise<Address | null> {
   try {
@@ -148,6 +160,7 @@ export async function cmdRegister(args: Args): Promise<Result> {
   }
 
   const endorseNeeded: { index: number; owner: Address }[] = [];
+  const deployerNeeded: number[] = [];
   for (const [i, t] of m.onchain.targets.entries()) {
     const code = await ctx.reader.getCode(t.target);
     if (!code || code === "0x") {
@@ -156,15 +169,16 @@ export async function cmdRegister(args: Args): Promise<Result> {
     }
     if ((t.flags & FLAG_ANCHOR) === 0) continue;
     const owner = await ownerOf(ctx, t.target);
-    if (!owner || owner === zeroAddress) {
-      reasons.push({ level: "block", text: `anchor ${t.target} has no owner(), so it can never be endorsed` });
-    } else if (isAddressEqual(owner, from)) {
-      reasons.push({ level: "ok", text: `anchor ${t.target} is owned by the publisher and is endorsed automatically` });
-    } else {
+    if ((owner && isAddressEqual(owner, from)) || (await isAdmin(ctx, t.target, from))) {
+      reasons.push({ level: "ok", text: `anchor ${t.target} is controlled by the publisher and is endorsed automatically` });
+    } else if (owner && owner !== zeroAddress) {
       endorseNeeded.push({ index: i, owner: getAddress(owner) });
+      reasons.push({ level: "warn", text: `anchor ${t.target} is owned by ${owner}; that key must call endorseAnchor after registration` });
+    } else {
+      deployerNeeded.push(i);
       reasons.push({
         level: "warn",
-        text: `anchor ${t.target} is owned by ${owner}; that key must call endorseAnchor after registration`,
+        text: `anchor ${t.target} has no owner(): after registration, the account that deployed it endorses it (countersign endorse <versionId> ${i} --creation-tx <its deployment tx>), or an AccessControl admin does`,
       });
     }
   }
@@ -217,6 +231,10 @@ export async function cmdRegister(args: Args): Promise<Result> {
             what: `Then the owner of target #${e.index} (${e.owner}) endorses the anchor`,
             run: `countersign endorse ${versionId} ${e.index}`,
           })),
+          ...deployerNeeded.map((i) => ({
+            what: `Then the account that deployed target #${i} endorses it, proven by its deployment tx`,
+            run: `countersign endorse ${versionId} ${i} --creation-tx <deployment tx hash>`,
+          })),
         ],
     data: { versionId, contentHash: skill.content.contentHash, manifestHash: m.manifestHash, registrantAgentId: agent.agentId, calldata: data },
   };
@@ -235,8 +253,43 @@ export async function cmdEndorse(args: Args): Promise<Result> {
   if (!t) return { ok: false, command: "endorse", say: `Version has no target #${index}.` };
   if ((t.flags & FLAG_ANCHOR) === 0) return { ok: false, command: "endorse", say: `Target #${index} is not declared as an anchor.` };
   if (t.endorser !== zeroAddress) return { ok: true, command: "endorse", say: `Target #${index} is already endorsed by ${t.endorser}.` };
+  const creation = flag(args, "creation-tx");
+  if (creation) {
+    // proven deployer: the deployment tx's sender and nonce give exactly this address (CREATE)
+    if (!/^0x[0-9a-fA-F]{64}$/.test(creation)) throw new UsageError("--creation-tx must be a transaction hash");
+    const tx = await ctx.reader.getTransaction(creation as Hash);
+    if (!tx) return { ok: false, command: "endorse", say: "That deployment transaction was not found on this chain." };
+    if (tx.to) return { ok: false, command: "endorse", say: "That transaction called a contract instead of deploying one directly; only a direct deployment proves who deployed the anchor." };
+    const deployed = getContractAddress({ from: tx.from, nonce: BigInt(tx.nonce) });
+    if (!isAddressEqual(deployed, t.target)) return { ok: false, command: "endorse", say: `That transaction deployed ${deployed}, not target #${index} (${t.target}).` };
+    const data = encodeEndorseAnchorAsDeployer(versionId, index, BigInt(tx.nonce));
+    try {
+      await ctx.reader.client.simulateContract({ account: tx.from, address: ctx.deployment.skillRegistry, abi: skillRegistryAbi, functionName: "endorseAnchorAsDeployer", args: [versionId, index, BigInt(tx.nonce)] });
+    } catch (e) {
+      return { ok: false, command: "endorse", say: `Simulated endorseAnchorAsDeployer() reverts: ${(e as Error).message.split("\n")[0]}` };
+    }
+    return {
+      ok: true,
+      command: "endorse",
+      say: `Target #${index} (${t.target}) was deployed by ${tx.from} (nonce ${tx.nonce}); that account endorses it.`,
+      next: [
+        { what: "If the deployer is an Agentic Wallet, preview and confirm:", run: bawPreview(ctx.chainId, tx.from, ctx.deployment.skillRegistry, data) },
+        {
+          what: "If the deployer is a plain EOA (a deploy key):",
+          run: `cast send ${ctx.deployment.skillRegistry} "endorseAnchorAsDeployer(bytes32,uint8,uint64)" ${versionId} ${index} ${tx.nonce} --rpc-url <bsc-rpc> --private-key <deployer key>`,
+        },
+      ],
+      data: { calldata: data, deployer: tx.from, nonce: tx.nonce },
+    };
+  }
   const owner = await ownerOf(ctx, t.target);
-  if (!owner) return { ok: false, command: "endorse", say: `Target ${t.target} has no owner(); it cannot be an anchor.` };
+  if (!owner || owner === zeroAddress) {
+    return {
+      ok: false,
+      command: "endorse",
+      say: `Target ${t.target} has no owner(). If you deployed it, pass --creation-tx <its deployment tx hash>; if it uses AccessControl, its default admin can endorse it (endorseAnchor).`,
+    };
+  }
   const from = flag(args, "from") ? addressArg(flag(args, "from"), "--from") : owner;
   const data = encodeEndorseAnchor(versionId, index);
   return {

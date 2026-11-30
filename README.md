@@ -48,7 +48,7 @@ flowchart LR
   reg -->|handleOf / ownerOf| aid
 ```
 
-1. **Publish.** The author ships a [`countersign.json`](docs/manifest-spec.md) permission manifest inside the skill folder. It declares the contracts, functions and value caps, plus every approval and transfer with a cap; unlimited caps are rejected. The author registers the version (content hash + manifest) from their Agent ID wallet. Their own contract is the **anchor**. The [Red-Line Check](#the-red-line-check) reads the files *and* the contracts' verified source; a full pass is **attested on-chain**, and its report is published so anyone can re-run it.
+1. **Publish.** The author ships a [`countersign.json`](docs/manifest-spec.md) permission manifest inside the skill folder. It declares the contracts, functions and value caps, plus every approval and transfer with a cap; unlimited caps are rejected. The author registers the version (content hash + manifest) from their Agent ID wallet. Their own contract is the **anchor**, endorsed by whoever provably controls it: its owner, its admin, or the account that deployed it (proven on-chain from the deployment nonce). The [Red-Line Check](#the-red-line-check) reads the files *and* the contracts' verified source; a full pass is **attested on-chain**, and its report is published so anyone can re-run it.
 2. **Use.** The user's agent runs the COUNTERSIGN companion skill next to the Agentic Wallet skill.
    - Before install: *"Registered ✓ · Red-line attested ✓ · Countersigned by 27 · 0 verified incidents."* It works before mainnet too, with the Red-Line Check alone.
    - Before every wallet call: is the target, function, value and approval inside the manifest? A maximum-amount approval is blocked even when a skill declares nothing.
@@ -128,12 +128,12 @@ node skills/countersign/scripts/countersign.mjs register <your-skill> \
 export PATH="$HOME/.foundry/bin:$PATH"
 git submodule update --init --recursive && pnpm install
 
-(cd contracts && forge test)                                                  # 42 unit + fuzz tests
+(cd contracts && forge test)                                                  # 46 unit + fuzz tests
 (cd contracts && RUN_FORK_TESTS=true BSC_RPC_URL=https://bsc-dataseed.bnbchain.org \
    forge test --match-path 'test/fork/*')                                     # against the real Agent ID registry
-pnpm -r test                                                                  # 183 tests: hashing, manifests, verifier, red lines, RL4, pre-flight
+pnpm -r test                                                                  # 190 tests: hashing, manifests, verifier, red lines, RL4, pre-flight
 RUN_NET_TESTS=1 pnpm --filter @countersign/redline test                       # RL4 on real BSC contracts, via Sourcify
-scripts/e2e-local.sh                                                          # 16 steps on a local chain
+scripts/e2e-local.sh                                                          # 17 steps on a local chain
 ```
 
 The end-to-end script registers a skill, runs a clean session, countersigns it and verifies the count. It also checks that:
@@ -142,6 +142,7 @@ The end-to-end script registers a skill, runs a clean session, countersigns it a
 - a competitor's smear stays an unverified claim;
 - a call outside the manifest through the GuardedExecutor reverts on-chain, while a guarded session counts;
 - RL4 reads the anchor's source, and an undisclosed owner mint fails it;
+- an anchor with no owner (like most hackathon contracts) is endorsed by its deployer, and countersigns on it count;
 - the attester re-runs the check, publishes the report, attests, and the re-run gives the same hash;
 - the §13 planted skill is blocked at install and at its bundled approval.
 

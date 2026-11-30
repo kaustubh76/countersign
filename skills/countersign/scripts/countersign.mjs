@@ -12845,6 +12845,62 @@ var init_Base64 = __esm({
   }
 });
 
+// ../../node_modules/.pnpm/viem@2.58.6_typescript@5.9.3/node_modules/viem/_esm/utils/data/isBytes.js
+function isBytes3(value) {
+  if (!value)
+    return false;
+  if (typeof value !== "object")
+    return false;
+  if (!("BYTES_PER_ELEMENT" in value))
+    return false;
+  return value.BYTES_PER_ELEMENT === 1 && value.constructor.name === "Uint8Array";
+}
+var init_isBytes = __esm({
+  "../../node_modules/.pnpm/viem@2.58.6_typescript@5.9.3/node_modules/viem/_esm/utils/data/isBytes.js"() {
+  }
+});
+
+// ../../node_modules/.pnpm/viem@2.58.6_typescript@5.9.3/node_modules/viem/_esm/utils/address/getContractAddress.js
+function getContractAddress2(opts) {
+  if (opts.opcode === "CREATE2")
+    return getCreate2Address(opts);
+  return getCreateAddress(opts);
+}
+function getCreateAddress(opts) {
+  const from16 = toBytes(getAddress(opts.from));
+  let nonce = toBytes(opts.nonce);
+  if (nonce[0] === 0)
+    nonce = new Uint8Array([]);
+  return getAddress(`0x${keccak256(toRlp([from16, nonce], "bytes")).slice(26)}`);
+}
+function getCreate2Address(opts) {
+  const from16 = toBytes(getAddress(opts.from));
+  const salt = pad(isBytes3(opts.salt) ? opts.salt : toBytes(opts.salt), {
+    size: 32
+  });
+  const bytecodeHash = (() => {
+    if ("bytecodeHash" in opts) {
+      if (isBytes3(opts.bytecodeHash))
+        return opts.bytecodeHash;
+      return toBytes(opts.bytecodeHash);
+    }
+    return keccak256(opts.bytecode, "bytes");
+  })();
+  return getAddress(slice(keccak256(concat([toBytes("0xff"), from16, salt, bytecodeHash])), 12));
+}
+var init_getContractAddress = __esm({
+  "../../node_modules/.pnpm/viem@2.58.6_typescript@5.9.3/node_modules/viem/_esm/utils/address/getContractAddress.js"() {
+    init_concat();
+    init_isBytes();
+    init_pad();
+    init_slice();
+    init_toBytes();
+    init_toRlp();
+    init_keccak256();
+    init_getAddress();
+  }
+});
+
 // ../../node_modules/.pnpm/viem@2.58.6_typescript@5.9.3/node_modules/viem/_esm/utils/authorization/verifyAuthorization.js
 async function verifyAuthorization({ address, authorization, signature }) {
   const recovered = await (async () => {
@@ -19752,6 +19808,7 @@ init_decodeFunctionData();
 init_encodeAbiParameters();
 init_encodeFunctionData();
 init_getAddress();
+init_getContractAddress();
 init_isAddress();
 init_isAddressEqual();
 init_concat();
@@ -20197,6 +20254,30 @@ var skillRegistryAbi = [
   },
   {
     "type": "function",
+    "name": "computeCreateAddress",
+    "inputs": [
+      {
+        "name": "deployer",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "nonce",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "function",
     "name": "computeVersionId",
     "inputs": [
       {
@@ -20308,6 +20389,29 @@ var skillRegistryAbi = [
         "name": "targetIndex",
         "type": "uint8",
         "internalType": "uint8"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "endorseAnchorAsDeployer",
+    "inputs": [
+      {
+        "name": "versionId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "targetIndex",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "deployNonce",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "outputs": [],
@@ -21143,6 +21247,17 @@ var skillRegistryAbi = [
   },
   {
     "type": "error",
+    "name": "NotDeployer",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "NotTargetOwner",
     "inputs": [
       {
@@ -21915,6 +22030,9 @@ function encodeRegister(contentHash, contentURI, manifest) {
 }
 function encodeEndorseAnchor(versionId, targetIndex) {
   return encodeFunctionData({ abi: skillRegistryAbi, functionName: "endorseAnchor", args: [versionId, targetIndex] });
+}
+function encodeEndorseAnchorAsDeployer(versionId, targetIndex, deployNonce) {
+  return encodeFunctionData({ abi: skillRegistryAbi, functionName: "endorseAnchorAsDeployer", args: [versionId, targetIndex, deployNonce] });
 }
 function encodeCountersign(versionId, sessionTxs) {
   return encodeFunctionData({ abi: countersignAbi, functionName: "countersign", args: [versionId, checkTxHashes(sessionTxs)] });
@@ -23963,8 +24081,17 @@ async function loadSkill(dir, opts = {}) {
 
 // src/author.ts
 var OWNER_ABI2 = [
-  { type: "function", name: "owner", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] }
+  { type: "function", name: "owner", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+  { type: "function", name: "hasRole", stateMutability: "view", inputs: [{ type: "bytes32" }, { type: "address" }], outputs: [{ type: "bool" }] }
 ];
+var ADMIN_ROLE = `0x${"0".repeat(64)}`;
+async function isAdmin(ctx, target, account) {
+  try {
+    return await ctx.reader.client.readContract({ address: target, abi: OWNER_ABI2, functionName: "hasRole", args: [ADMIN_ROLE, account] });
+  } catch {
+    return false;
+  }
+}
 async function ownerOf(ctx, target) {
   try {
     return await ctx.reader.client.readContract({ address: target, abi: OWNER_ABI2, functionName: "owner" });
@@ -24070,6 +24197,7 @@ async function cmdRegister(args) {
     };
   }
   const endorseNeeded = [];
+  const deployerNeeded = [];
   for (const [i, t] of m.onchain.targets.entries()) {
     const code = await ctx.reader.getCode(t.target);
     if (!code || code === "0x") {
@@ -24078,15 +24206,16 @@ async function cmdRegister(args) {
     }
     if ((t.flags & FLAG_ANCHOR) === 0) continue;
     const owner = await ownerOf(ctx, t.target);
-    if (!owner || owner === zeroAddress) {
-      reasons.push({ level: "block", text: `anchor ${t.target} has no owner(), so it can never be endorsed` });
-    } else if (isAddressEqual(owner, from16)) {
-      reasons.push({ level: "ok", text: `anchor ${t.target} is owned by the publisher and is endorsed automatically` });
-    } else {
+    if (owner && isAddressEqual(owner, from16) || await isAdmin(ctx, t.target, from16)) {
+      reasons.push({ level: "ok", text: `anchor ${t.target} is controlled by the publisher and is endorsed automatically` });
+    } else if (owner && owner !== zeroAddress) {
       endorseNeeded.push({ index: i, owner: getAddress(owner) });
+      reasons.push({ level: "warn", text: `anchor ${t.target} is owned by ${owner}; that key must call endorseAnchor after registration` });
+    } else {
+      deployerNeeded.push(i);
       reasons.push({
         level: "warn",
-        text: `anchor ${t.target} is owned by ${owner}; that key must call endorseAnchor after registration`
+        text: `anchor ${t.target} has no owner(): after registration, the account that deployed it endorses it (countersign endorse <versionId> ${i} --creation-tx <its deployment tx>), or an AccessControl admin does`
       });
     }
   }
@@ -24131,6 +24260,10 @@ async function cmdRegister(args) {
       ...endorseNeeded.map((e) => ({
         what: `Then the owner of target #${e.index} (${e.owner}) endorses the anchor`,
         run: `countersign endorse ${versionId} ${e.index}`
+      })),
+      ...deployerNeeded.map((i) => ({
+        what: `Then the account that deployed target #${i} endorses it, proven by its deployment tx`,
+        run: `countersign endorse ${versionId} ${i} --creation-tx <deployment tx hash>`
       }))
     ],
     data: { versionId, contentHash: skill.content.contentHash, manifestHash: m.manifestHash, registrantAgentId: agent.agentId, calldata: data }
@@ -24148,8 +24281,42 @@ async function cmdEndorse(args) {
   if (!t) return { ok: false, command: "endorse", say: `Version has no target #${index2}.` };
   if ((t.flags & FLAG_ANCHOR) === 0) return { ok: false, command: "endorse", say: `Target #${index2} is not declared as an anchor.` };
   if (t.endorser !== zeroAddress) return { ok: true, command: "endorse", say: `Target #${index2} is already endorsed by ${t.endorser}.` };
+  const creation = flag(args, "creation-tx");
+  if (creation) {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(creation)) throw new UsageError("--creation-tx must be a transaction hash");
+    const tx = await ctx.reader.getTransaction(creation);
+    if (!tx) return { ok: false, command: "endorse", say: "That deployment transaction was not found on this chain." };
+    if (tx.to) return { ok: false, command: "endorse", say: "That transaction called a contract instead of deploying one directly; only a direct deployment proves who deployed the anchor." };
+    const deployed = getContractAddress2({ from: tx.from, nonce: BigInt(tx.nonce) });
+    if (!isAddressEqual(deployed, t.target)) return { ok: false, command: "endorse", say: `That transaction deployed ${deployed}, not target #${index2} (${t.target}).` };
+    const data2 = encodeEndorseAnchorAsDeployer(versionId, index2, BigInt(tx.nonce));
+    try {
+      await ctx.reader.client.simulateContract({ account: tx.from, address: ctx.deployment.skillRegistry, abi: skillRegistryAbi, functionName: "endorseAnchorAsDeployer", args: [versionId, index2, BigInt(tx.nonce)] });
+    } catch (e) {
+      return { ok: false, command: "endorse", say: `Simulated endorseAnchorAsDeployer() reverts: ${e.message.split("\n")[0]}` };
+    }
+    return {
+      ok: true,
+      command: "endorse",
+      say: `Target #${index2} (${t.target}) was deployed by ${tx.from} (nonce ${tx.nonce}); that account endorses it.`,
+      next: [
+        { what: "If the deployer is an Agentic Wallet, preview and confirm:", run: bawPreview(ctx.chainId, tx.from, ctx.deployment.skillRegistry, data2) },
+        {
+          what: "If the deployer is a plain EOA (a deploy key):",
+          run: `cast send ${ctx.deployment.skillRegistry} "endorseAnchorAsDeployer(bytes32,uint8,uint64)" ${versionId} ${index2} ${tx.nonce} --rpc-url <bsc-rpc> --private-key <deployer key>`
+        }
+      ],
+      data: { calldata: data2, deployer: tx.from, nonce: tx.nonce }
+    };
+  }
   const owner = await ownerOf(ctx, t.target);
-  if (!owner) return { ok: false, command: "endorse", say: `Target ${t.target} has no owner(); it cannot be an anchor.` };
+  if (!owner || owner === zeroAddress) {
+    return {
+      ok: false,
+      command: "endorse",
+      say: `Target ${t.target} has no owner(). If you deployed it, pass --creation-tx <its deployment tx hash>; if it uses AccessControl, its default admin can endorse it (endorseAnchor).`
+    };
+  }
   const from16 = flag(args, "from") ? addressArg(flag(args, "from"), "--from") : owner;
   const data = encodeEndorseAnchor(versionId, index2);
   return {
@@ -24918,7 +25085,9 @@ Author commands
   manifest <skill-dir>                     validate countersign.json, show the on-chain form
   redline <skill-dir> [--contracts a,b]    Red-Line Check, RL4 included (+ report hash)
   register <skill-dir> --uri <url>         check, simulate, and print the baw preview command
-  endorse <versionId> <targetIndex>        calldata for the anchor's owner
+  endorse <versionId> <targetIndex> [--creation-tx <hash>]
+                                           calldata for the anchor's owner or admin, or (with its
+                                           deployment tx) for the account that deployed it
 
 Common flags
   --json                 machine-readable output (agents should always pass it)

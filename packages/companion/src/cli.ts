@@ -41,7 +41,9 @@ Author commands
   manifest <skill-dir>                     validate countersign.json, show the on-chain form
   redline <skill-dir> [--contracts a,b]    Red-Line Check, RL4 included (+ report hash)
   register <skill-dir> --uri <url>         check, simulate, and print the baw preview command
-  endorse <versionId> <targetIndex>        calldata for the anchor's owner
+  endorse <versionId> <targetIndex> [--creation-tx <hash>]
+                                           calldata for the anchor's owner or admin, or (with its
+                                           deployment tx) for the account that deployed it
 
 Common flags
   --json                 machine-readable output (agents should always pass it)

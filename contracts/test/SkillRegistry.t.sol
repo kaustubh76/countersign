@@ -6,7 +6,7 @@ import {Base} from "./Base.t.sol";
 import {SkillRegistry} from "../src/SkillRegistry.sol";
 import {AgentIdGated} from "../src/AgentIdGated.sol";
 import {IAgentID} from "../src/interfaces/IAgentID.sol";
-import {OwnedTarget, PlainTarget, ReturnBombTarget, DirtyOwnerTarget} from "./mocks/Targets.sol";
+import {OwnedTarget, PlainTarget, ReturnBombTarget, DirtyOwnerTarget, RoleTarget} from "./mocks/Targets.sol";
 
 contract SkillRegistryTest is Base {
     // ── register ──────────────────────────────────────────────────────────────────────────────────
@@ -348,6 +348,79 @@ contract SkillRegistryTest is Base {
         vm.expectRevert(abi.encodeWithSelector(SkillRegistry.TooMany.selector, 17, 16));
         vm.prank(owner);
         registry.setAttester(makeAddr("one-too-many"), true);
+    }
+
+    // ── anchors without owner(): AccessControl admin, or the proven deployer ─────────────────────────
+
+    function _registerAnchor(address who, address anchor, bytes32 content) internal returns (bytes32) {
+        SkillRegistry.TargetIn[] memory t = new SkillRegistry.TargetIn[](1);
+        t[0] = SkillRegistry.TargetIn({target: anchor, impl: address(0), maxValue: 0, flags: 1});
+        SkillRegistry.Permission[] memory p = new SkillRegistry.Permission[](1);
+        p[0] = SkillRegistry.Permission({targetIndex: 0, selector: PlainTarget.ping.selector});
+        vm.prank(who);
+        return registry.register(content, URI, t, p, new SkillRegistry.Flow[](0));
+    }
+
+    function _endorser(bytes32 versionId) internal view returns (address) {
+        (SkillRegistry.Target[] memory t,,) = registry.getManifest(versionId);
+        return t[0].endorser;
+    }
+
+    function test_EndorseAnchor_AsDeployer() public {
+        uint64 nonce = vm.getNonce(dave);
+        vm.prank(dave);
+        PlainTarget app = new PlainTarget(); // no owner(), no roles: dave is only its deployer
+        assertEq(address(app), vm.computeCreateAddress(dave, nonce));
+        bytes32 versionId = _registerAnchor(alice, address(app), keccak256("no-owner"));
+        assertEq(_endorser(versionId), address(0), "nothing to auto-endorse");
+
+        vm.expectRevert(abi.encodeWithSelector(SkillRegistry.NotTargetOwner.selector, address(app)));
+        vm.prank(dave);
+        registry.endorseAnchor(versionId, 0);
+        vm.expectRevert(abi.encodeWithSelector(SkillRegistry.NotDeployer.selector, address(app)));
+        vm.prank(alice);
+        registry.endorseAnchorAsDeployer(versionId, 0, nonce);
+        vm.expectRevert(abi.encodeWithSelector(SkillRegistry.NotDeployer.selector, address(app)));
+        vm.prank(dave);
+        registry.endorseAnchorAsDeployer(versionId, 0, nonce + 1);
+
+        vm.expectEmit(true, true, true, true, address(registry));
+        emit SkillRegistry.AnchorEndorsed(versionId, 0, dave);
+        vm.prank(dave);
+        registry.endorseAnchorAsDeployer(versionId, 0, nonce);
+        assertEq(_endorser(versionId), dave);
+
+        vm.expectRevert(abi.encodeWithSelector(SkillRegistry.AlreadyEndorsed.selector, 0));
+        vm.prank(dave);
+        registry.endorseAnchorAsDeployer(versionId, 0, nonce);
+    }
+
+    function test_EndorseAnchor_AccessControlAdmin() public {
+        RoleTarget app = new RoleTarget(bob);
+        bytes32 byAlice = _registerAnchor(alice, address(app), keccak256("role-a"));
+        assertEq(_endorser(byAlice), address(0));
+        vm.expectRevert(abi.encodeWithSelector(SkillRegistry.NotTargetOwner.selector, address(app)));
+        vm.prank(carol);
+        registry.endorseAnchor(byAlice, 0);
+        vm.prank(bob);
+        registry.endorseAnchor(byAlice, 0);
+        assertEq(_endorser(byAlice), bob);
+        // the admin registering it themselves is endorsed in the same call
+        bytes32 byBob = _registerAnchor(bob, address(app), keccak256("role-b"));
+        assertEq(_endorser(byBob), bob);
+    }
+
+    function testFuzz_ComputeCreateAddressMatchesTheEvm(address deployer, uint64 nonce) public view {
+        nonce = uint64(bound(nonce, 0, type(uint64).max - 1)); // EIP-2681: a nonce never reaches 2^64 - 1
+        assertEq(registry.computeCreateAddress(deployer, nonce), vm.computeCreateAddress(deployer, nonce));
+    }
+
+    function test_ComputeCreateAddress_EveryRlpLength() public view {
+        uint64[11] memory edges = [uint64(0), 1, 0x7f, 0x80, 0xff, 0x100, 0xffff, 0x10000, 0xffffff, 0xffffffff, 0xffffffffffffff];
+        for (uint256 i; i < edges.length; ++i) {
+            assertEq(registry.computeCreateAddress(alice, edges[i]), vm.computeCreateAddress(alice, edges[i]));
+        }
+        assertEq(registry.computeCreateAddress(alice, 0x100000000000000), vm.computeCreateAddress(alice, 0x100000000000000));
     }
 
     function test_CheckCall_EveryCode() public {

@@ -121,7 +121,7 @@ Ship a `countersign.json` permission manifest inside the skill folder. The manif
 - every approval and transfer with a cap (unlimited caps are rejected);
 - `publisher`: the author's Agent ID wallet.
 
-Mark your own contract as `"anchor": true`: countersigns must touch a contract you provably own.
+Mark your own contract as `"anchor": true`: countersigns must touch a contract you provably control, as its owner, its admin, or the account that deployed it.
 
 Say what your contracts' owner can do (mint, change fees, pause, blacklist, withdraw, upgrade) in your SKILL.md. The Red-Line Check reads those powers from the verified source (RL4), so verify your contracts on Sourcify, where anyone can re-read them without a key.
 
@@ -131,7 +131,7 @@ node scripts/countersign.mjs redline <skill-dir> --contracts <your contracts> --
 node scripts/countersign.mjs register <skill-dir> --uri https://github.com/<owner>/<repo>/tree/<commit>/<path> --from <publisher-wallet> --json
 ```
 
-`register` checks everything that would fail, simulates the call, and prints the preview command. Preview it, show the user, and execute only after their yes. If your anchor contract is owned by a different key, that key runs the `endorse` command that `register` prints.
+`register` checks everything that would fail, simulates the call, and prints the preview command. Preview it, show the user, and execute only after their yes. If another key controls your anchor (its owner, or the key that deployed it), that key runs the `endorse` command that `register` prints; for a deployer, add `--creation-tx <deployment tx hash>`.
 
 ## What COUNTERSIGN does and does not prove
 

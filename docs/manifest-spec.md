@@ -50,7 +50,7 @@ Android-style permissions, for wallets. The manifest is a file **inside** the sk
 | `address` | The contract. |
 | `functions` | Signatures or 4-byte selectors (≤ 64 in total). Use `0x00000000` for plain native transfers. |
 | `maxValueWei` | Maximum native value per call (decimal string, default `"0"`). |
-| `anchor` | `true` for **your own** contract. A countersign must cite at least one tx to an *endorsed* anchor. The anchor is endorsed automatically if the registrant is the contract's `owner()`; otherwise its owner calls `endorseAnchor`. Routers and shared tokens can never be anchors, so ordinary history can't masquerade as usage. |
+| `anchor` | `true` for **your own** contract. A countersign must cite at least one tx to an *endorsed* anchor. Its endorser must provably control it: the contract's `owner()`, an AccessControl default admin, or the account that deployed it (`endorseAnchorAsDeployer`, proven from the deployment nonce; `countersign endorse <versionId> <i> --creation-tx <hash>` prepares it). It is endorsed automatically when the registrant is its owner or admin. Shared tokens and routers can't be endorsed by a skill author, so ordinary history can't masquerade as usage. |
 | `pull` | `true` if the contract may pull the user's tokens under a declared approve flow (an escrow, for example). |
 | `impl` | For proxies: the EIP-1967 implementation the proxy must keep running. A change is a verified incident. |
 

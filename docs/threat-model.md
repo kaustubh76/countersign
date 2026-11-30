@@ -12,7 +12,7 @@ A countersign counts (verifier ruleset `countersign.ruleset/v1`) only if **every
 - targets a contract whose code has not changed since registration;
 - shows approvals and direct transfers by the signer that match declared flows within their caps;
 
-and **at least one** of those transactions called an *anchor*: a contract whose `owner()` endorsed this version, i.e. one the author provably controls.
+and **at least one** of those transactions called an *anchor*: a contract the author provably controls, endorsed for this version by its `owner()`, its AccessControl default admin, or the account that deployed it (proven on-chain from the deployment nonce).
 
 The signer is not the registrant or an endorser, and has not also reported this version. Each Agent ID can countersign a version once, and can cite a given transaction only once across all versions.
 
@@ -26,7 +26,7 @@ It does **not** prove that the countersigner is a unique human, or that the skil
 |---|---|
 | A bot farm of fresh wallets countersigns | Only Agent ID holders can call `countersign`. The ID is resolved on-chain via `handleOf`, with one per address, soulbound and minted only with SPACE ID's signature. Each farm identity still needs its own Agent ID **and** its own on-chain session with the author's contract. |
 | Friends countersign without using the skill | Their cited txs must be their own, in-manifest calls to the author's anchor within 48 h. Otherwise the verifier rejects the record (`not-from-signer`, `undeclared-target`, `no-anchor-hit`, `outside-window`). |
-| Citing ordinary history (a normal DEX swap) as "usage" | Routers and shared tokens cannot be endorsed anchors, so a session that never touches the author's contract does not count. |
+| Citing ordinary history (a normal DEX swap) as "usage" | A skill author cannot endorse a router or a shared token: that needs its owner, its admin, or the account that deployed it. A session that never touches the author's own contract does not count. |
 | The author countersigns their own skill | The contract rejects the registrant (`SelfCountersign`); the verifier also excludes endorsers. |
 | "Countersign mine, I'll countersign yours" | Reciprocal author pairs go into a separate **peer** count, not the headline. |
 | Recycling one session onto many versions | Each Agent ID can cite a tx hash once (`consumed[keccak(agentId, txHash)]`). Txs must also be newer than the version's registration. |

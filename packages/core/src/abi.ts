@@ -435,6 +435,30 @@ export const skillRegistryAbi = [
   },
   {
     "type": "function",
+    "name": "computeCreateAddress",
+    "inputs": [
+      {
+        "name": "deployer",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "nonce",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "function",
     "name": "computeVersionId",
     "inputs": [
       {
@@ -546,6 +570,29 @@ export const skillRegistryAbi = [
         "name": "targetIndex",
         "type": "uint8",
         "internalType": "uint8"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "endorseAnchorAsDeployer",
+    "inputs": [
+      {
+        "name": "versionId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "targetIndex",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "deployNonce",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "outputs": [],
@@ -1378,6 +1425,17 @@ export const skillRegistryAbi = [
     "type": "error",
     "name": "NotAttester",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotDeployer",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
   },
   {
     "type": "error",

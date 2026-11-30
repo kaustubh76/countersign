@@ -15,7 +15,7 @@ export const revalidate = 300;
 const RULES: { id: string; kind: "counts" | "incident" | "claim" | "signal"; title: string; body: string }[] = [
   { id: "C1", kind: "counts", title: "Canonical content", body: "The files at the commit-pinned GitHub URL re-hash to the registered content hash, and countersign.json names the registrant as publisher." },
   { id: "C2", kind: "counts", title: "Valid citations", body: "Each cited tx succeeded on BNB Smart Chain, came from the countersigner's wallet, within 48 h, calling a declared function on a declared contract within its value cap." },
-  { id: "C3", kind: "counts", title: "Author's contract", body: "At least one cited tx hit an endorsed anchor: a contract whose owner() is the author. Shared tokens and routers can't carry a countersign." },
+  { id: "C3", kind: "counts", title: "Author's contract", body: "At least one cited tx hit an endorsed anchor: a contract the author provably controls (its owner, admin, or the account that deployed it). Shared tokens and routers can't carry a countersign." },
   { id: "C4", kind: "counts", title: "Inside the manifest", body: "Every approval and direct transfer matches a declared flow within its cap. Swaps paying a pool are fine." },
   { id: "C5", kind: "counts", title: "Independent signer", body: "Not the author, an endorser, or a reporter. Reciprocal author pairs go to a separate peer count." },
   { id: "I1", kind: "incident", title: "Drift", body: "A declared contract's code, or its declared proxy implementation, changed after registration." },
