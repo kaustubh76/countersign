@@ -9,7 +9,7 @@ describe("landing page duel (real verifier behind every verdict)", () => {
     expect(s.countersigns).toBe(0);
     expect(s.refused).toBe(3000);
     expect(s.events.every((e) => e.kind === "bots" && e.error === "NotAgentIdHolder")).toBe(true);
-  });
+  }, 20_000); // 3,000 bots through the real verifier: about 1.5 s, more on a busy machine
 
   it("a hand-drawn signature is refused like any wallet without an Agent ID", async () => {
     const s = await signWithInk(INITIAL_DUEL);
