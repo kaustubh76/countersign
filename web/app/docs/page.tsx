@@ -54,6 +54,12 @@ export default async function Docs() {
     { method: "GET", path: "/api/v1/version/<id>", desc: "one verified report", param: versionId },
     { method: "GET", path: "/api/v1/badge/<id>.svg", desc: "README badge", param: versionId },
     { method: "POST", path: "/api/v1/check", desc: "Red-Line Check of a GitHub folder", body: JSON.stringify({ uri: selfSkill }, null, 2) },
+    {
+      method: "POST",
+      path: "/api/v1/contracts",
+      desc: "RL4: a contract's owner powers, from verified source",
+      body: JSON.stringify({ addresses: ["0x60B9262456dE011F7d15a54CdD8c48bAaa8B022F"] }, null, 2),
+    },
   ];
   return (
     <>
