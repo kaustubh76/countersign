@@ -12,6 +12,7 @@ const SHORT: Record<string, string> = {
   RL1: "pairing",
   RL2: "confirmation",
   RL3: "approvals",
+  RL4: "owner powers",
   RL5: "branding",
   RL6: "secrets",
   RL7: "returns",
@@ -25,7 +26,7 @@ export default function CheckPage() {
       <section className="page-head">
         <div className="wrap">
           <h1>Red-Line check.</h1>
-          <p className="mono-line">static · deterministic · private · same files, same report hash</p>
+          <p className="mono-line">deterministic · private · same files and sources, same report hash</p>
           <div className="rule-tags">
             {Object.keys(RULE_TITLES).map((id) => (
               <span key={id}>

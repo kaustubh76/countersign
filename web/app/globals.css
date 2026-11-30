@@ -499,6 +499,7 @@ form.check { display: flex; gap: 10px; flex-wrap: wrap; }
 form.check input { flex: 1 1 420px; font-family: var(--mono); font-size: 0.86rem; }
 form.check .btn { flex: 0 0 auto; padding-top: 12px; padding-bottom: 12px; }
 form.check input.check-contracts { flex: 1 1 100%; font-size: 0.78rem; padding-top: 8px; padding-bottom: 8px; }
+input.check-contracts.standalone { display: block; width: 100%; margin-bottom: 12px; font-family: var(--mono); font-size: 0.78rem; padding-top: 8px; padding-bottom: 8px; }
 .rl-contracts .ledger-row { padding: 10px 2px; flex-wrap: wrap; }
 .rl-contracts .ledger-row .k { font-size: 0.98rem; }
 .rl-contracts .powers { font-family: var(--mono); font-size: 0.78rem; color: var(--text-2); }

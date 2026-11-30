@@ -90,7 +90,7 @@ export function RedlineReportView({ view }: { view: CheckView }) {
         <p className="tiny faint">
           RL4, owner powers:{" "}
           {report.notes.find((n) => n.startsWith("RL4"))?.replace(/^RL4 not checked: /, "not checked: ") ??
-            (view.source === "github" ? "not checked" : "runs on the GitHub tab, where your contracts' verified source is read")}
+            (view.source === "sample" ? "not run for the planted sample" : "not checked")}
         </p>
       ) : null}
 

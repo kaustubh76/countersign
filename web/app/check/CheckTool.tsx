@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FLAG_ANCHOR, MANIFEST_FILE, parseManifest, type SkillFile } from "@countersign/core/browser";
-import { checkSkill, reportHash, type RedlineReport } from "@countersign/redline";
+import { FLAG_ANCHOR, MANIFEST_FILE, parseManifest, type ParsedManifest, type SkillFile } from "@countersign/core/browser";
+import { checkSkill, contractCandidates, reportHash, type AnalyzedContract, type RedlineReport } from "@countersign/redline";
 import { RedlineReportView, type CheckView, type ManifestSummary } from "@/components/RedlineReport";
 import { Stamp } from "@/components/Stamp";
 import { ATTACK_SAMPLE_NAME, attackSampleFiles } from "@/lib/attackSample";
@@ -31,9 +31,39 @@ function summarize(files: SkillFile[]): { manifest: ManifestSummary | null; mani
   }
 }
 
-function localView(files: SkillFile[], label: string, source: CheckView["source"], redact = false): CheckView {
-  const report = checkSkill(files);
+function localView(
+  files: SkillFile[],
+  label: string,
+  source: CheckView["source"],
+  redact = false,
+  rl4: { contracts: AnalyzedContract[]; given: string[] } | null = null,
+): CheckView {
+  const report = checkSkill(files, rl4 ? { contracts: rl4.contracts, projectContracts: rl4.given } : {});
   return { source, label, report, reportHash: reportHash(report), redact, ...summarize(files) };
+}
+
+function parsedManifest(files: SkillFile[]): ParsedManifest | null {
+  const f = files.find((x) => x.path === MANIFEST_FILE);
+  try {
+    return f ? parseManifest(JSON.parse(new TextDecoder().decode(f.bytes))) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** RL4 for a local folder: only the contract addresses go to the server, never the files. */
+async function lookupContracts(files: SkillFile[], given: string[]): Promise<{ contracts: AnalyzedContract[]; given: string[] } | null> {
+  const m = parsedManifest(files);
+  if (m && m.chainId !== 56) return null;
+  const addresses = contractCandidates(files, m, given, 16);
+  if (!addresses.length) return { contracts: [], given };
+  try {
+    const res = await fetch("/api/v1/contracts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ addresses }) });
+    if (!res.ok) return null;
+    return { contracts: ((await res.json()) as { contracts: AnalyzedContract[] }).contracts, given };
+  } catch {
+    return null;
+  }
 }
 
 export function CheckTool({ selfSkillUri }: { selfSkillUri: string | null }) {
@@ -110,7 +140,8 @@ export function CheckTool({ selfSkillUri }: { selfSkillUri: string | null }) {
     setView(null);
     try {
       const files = await get();
-      show(localView(files, label, "local"));
+      const given = contracts.split(/[\s,]+/).filter(Boolean);
+      show(localView(files, label, "local", false, await lookupContracts(files, given)));
     } catch (e) {
       show(null, (e as Error).message);
     }
@@ -165,6 +196,16 @@ export function CheckTool({ selfSkillUri }: { selfSkillUri: string | null }) {
       ) : null}
 
       {tab === "local" ? (
+        <input
+          className="check-contracts standalone"
+          value={contracts}
+          onChange={(e) => setContracts(e.target.value)}
+          placeholder="your contracts, optional: 0x…, 0x…"
+          spellCheck={false}
+          aria-label="Your own contract addresses (optional), for RL4 owner powers"
+        />
+      ) : null}
+      {tab === "local" ? (
         <label
           className={`paper dropzone ${drag ? "drag" : ""}`}
           onDragOver={(e) => {
@@ -180,7 +221,7 @@ export function CheckTool({ selfSkillUri }: { selfSkillUri: string | null }) {
           }}
         >
           <span className="cap">Drop a skill folder</span>
-          <p>or click to choose one · checked in this tab, never uploaded</p>
+          <p>or click to choose one · checked in this tab, never uploaded · only contract addresses are looked up</p>
           <input
             ref={folderInput}
             type="file"
