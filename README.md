@@ -52,7 +52,7 @@ flowchart LR
 2. **Use.** The user's agent runs the COUNTERSIGN companion skill next to the Agentic Wallet skill.
    - Before install: *"Registered ✓ · Red-line attested ✓ · Countersigned by 27 · 0 verified incidents."* It works before mainnet too, with the Red-Line Check alone.
    - Before every wallet call: is the target, function, value and approval inside the manifest? A maximum-amount approval is blocked even when a skill declares nothing.
-   - After `baw contract-call preview`: do Binance's own simulated effects match?
+   - After `baw contract-call preview`: do Binance's own simulated effects match? Approvals and tokens leaving the wallet are held to the declared caps, so a router spending an old allowance is caught.
    - Choosing between skills: `countersign choose` ranks them by verified countersigns and incidents, never by downloads.
 
    The verdict is **allow / warn / block** with plain-English reasons, and every warning carries a risk notice. The user still confirms every transaction; COUNTERSIGN never signs or sends anything. If the author's contract opts in, `check-call --guarded` routes the preview through the **GuardedExecutor**, so the chain itself refuses anything outside the manifest.
@@ -131,7 +131,7 @@ git submodule update --init --recursive && pnpm install
 (cd contracts && forge test)                                                  # 46 unit + fuzz tests
 (cd contracts && RUN_FORK_TESTS=true BSC_RPC_URL=https://bsc-dataseed.bnbchain.org \
    forge test --match-path 'test/fork/*')                                     # against the real Agent ID registry
-pnpm -r test                                                                  # 190 tests: hashing, manifests, verifier, red lines, RL4, pre-flight
+pnpm -r test                                                                  # 198 tests: hashing, manifests, verifier, red lines, RL4, pre-flight
 RUN_NET_TESTS=1 pnpm --filter @countersign/redline test                       # RL4 on real BSC contracts, via Sourcify
 scripts/e2e-local.sh                                                          # 17 steps on a local chain
 ```

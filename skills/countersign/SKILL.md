@@ -82,8 +82,10 @@ node scripts/countersign.mjs check-call --skill <skill-dir> --to <address> --dat
 - Otherwise run the printed `baw contract-call preview …` command, then check Binance's simulation of it:
 
 ```sh
-node scripts/countersign.mjs check-preview --skill <skill-dir> --preview <file-with-the-preview-json> --json
+node scripts/countersign.mjs check-preview --skill <skill-dir> --preview <file-with-the-preview-json> --from <your wallet> --json
 ```
+
+It compares the simulated approvals and the tokens leaving the wallet with what the skill declared.
 
 If it is not `block`, show the user the parsed transaction and the reasons, and wait for their explicit yes. Then run `baw contract-call execute --requestId <requestId> --json`.
 

@@ -28,7 +28,7 @@ User commands (run inside the user's agent, next to the Agentic Wallet skill)
                                            before every \`baw contract-call preview\`: is the call declared?
                                            (--guarded routes it through the GuardedExecutor when the author's
                                            contract accepts it, so the chain refuses anything undeclared)
-  check-preview --skill <dir> --preview <file|-|json>
+  check-preview --skill <dir> --preview <file|-|json> [--from <wallet>]
                                            after preview: do Binance's simulated effects match the manifest?
   session start --skill <dir> --wallet <a> | record <txHash> [--builtin] | status | end | clear
                                            prove a clean session, then offer a countersign (or a report)

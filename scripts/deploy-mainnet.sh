@@ -29,8 +29,8 @@ DEPLOYER=$(cast wallet address --private-key "$DEPLOYER_PRIVATE_KEY")
 DBAL=$(cast balance "$DEPLOYER" --rpc-url "$RPC" --ether)
 ABAL=$(cast balance "$ATTESTER_ADDRESS" --rpc-url "$RPC" --ether)
 NONCE=$(cast nonce "$DEPLOYER" --rpc-url "$RPC")
-say "deployer $DEPLOYER  $DBAL BNB  (nonce $NONCE; needs about 0.001 BNB)"
-say "attester $ATTESTER_ADDRESS  $ABAL BNB  (needs about 0.0005 BNB for attest txs)"
+say "deployer $DEPLOYER  $DBAL BNB  (nonce $NONCE; fund about 0.003 BNB: ≈0.0003 to deploy, plus endorsing our anchor and headroom)"
+say "attester $ATTESTER_ADDRESS  $ABAL BNB  (fund about 0.001 BNB for attest txs)"
 [ "$NONCE" = "0" ] || say "! the deployer's nonce is $NONCE, not 0: the addresses will differ from the ones predicted in skills/countersign/countersign.json, which must then be updated before registering"
 
 # 2. dry run
@@ -70,7 +70,9 @@ verify "$EXE" src/GuardedExecutor.sol:GuardedExecutor "$(cast abi-encode 'constr
 # 6. DEPLOYMENTS[56], and the bundle (part of our skill's content hash: from here on it is frozen)
 node scripts/patch-deployments.mjs "$DEP"
 pnpm build:skill
-pnpm -r test >/dev/null && say "✓ tests pass with DEPLOYMENTS[56]"
+# (an `a && b` list never trips set -e, so a failure has to stop the script explicitly)
+pnpm -r test >/dev/null || die "the tests fail with DEPLOYMENTS[56]: fix them before committing anything"
+say "✓ tests pass with DEPLOYMENTS[56]"
 
 say ""
 say "Next, in order:"

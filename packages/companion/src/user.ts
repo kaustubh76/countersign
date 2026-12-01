@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { decodeFunctionData, encodeFunctionData, getAddress, isAddressEqual, parseUnits, zeroAddress, type Address, type Hex } from "viem";
+import { decodeFunctionData, encodeFunctionData, formatUnits, getAddress, isAddressEqual, parseUnits, zeroAddress, type Address, type Hex } from "viem";
 import {
   computeVersionId,
   countersignAbi,
@@ -386,10 +386,19 @@ async function readPreviewArg(args: Args): Promise<unknown> {
 
 const isZeroCode = (code: unknown): boolean => code === undefined || code === null || code === 0 || code === "SUCCESS" || /^0+$/.test(String(code));
 
-/** A token amount as base units: Binance reports allowances as decimals ("1000.0") with the token's decimals. */
+/** How the simulation marks the chain's native coin: an empty address, a word, the zero address or 0xEeee…EEeE. */
+const NATIVE_MARKERS = new Set(["", "native", zeroAddress, "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"]);
+const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+
+/**
+ * A token amount as base units. With `raw` it must be an integer string already in base units (Binance's simulate
+ * schema: "smallest unit, integer string"); otherwise it is a decimal in the token's units ("1000.0") scaled by
+ * its decimals. Zero is zero whatever the decimals.
+ */
 function baseUnits(amount: unknown, decimals: number | null, raw: boolean): bigint | null {
   const s = typeof amount === "number" ? String(amount) : typeof amount === "string" ? amount.trim() : "";
   if (!s) return null;
+  if (/^0+(\.0+)?$/.test(s)) return 0n;
   try {
     if (raw) return /^[0-9]+$/.test(s) ? BigInt(s) : null;
     return decimals === null ? null : parseUnits(s, decimals);
@@ -398,20 +407,46 @@ function baseUnits(amount: unknown, decimals: number | null, raw: boolean): bigi
   }
 }
 
+/** A signed amount ("-1000000" is an outflow). */
+function signedUnits(amount: unknown, decimals: number | null, raw: boolean): bigint | null {
+  const s = typeof amount === "number" ? String(amount) : typeof amount === "string" ? amount.trim() : "";
+  const abs = baseUnits(s.replace(/^[+-]/, ""), decimals, raw);
+  return abs === null ? null : s.startsWith("-") ? -abs : abs;
+}
+
+function decimalsOf(v: unknown): number | null {
+  return v === undefined || v === null || v === "" || !Number.isInteger(Number(v)) || Number(v) < 0 || Number(v) > 77 ? null : Number(v);
+}
+
 /**
- * Binance's simulation of a `baw contract-call preview` against the skill's manifest. The response format
- * follows the Agentic Wallet skill's own reference (external-sign.md): `simulationResult.simulationCode` is
- * "000000000" on success, allowance changes carry `tokenContract`, `spender` and an `amount` that is
- * "unlimited" or a decimal in the token's units (`tokenDecimals`, or `tokenInfos[token].decimals`), and
- * `risks` has transaction-level `riskDetails` plus per-address `addresses`.
+ * Binance's simulation of a `baw contract-call preview`, against the skill's manifest. Two published shapes are
+ * read: the Agentic Wallet skill's reference (external-sign.md, approvals.md: `simulationCode` "000000000" on
+ * success; allowances with `tokenContract`, `spender` and an `amount` that is "unlimited" or a decimal in token
+ * units) and Binance's Web3 Wallet API simulate schema (binance-web3-connector, SimulateTransactionsResponseData:
+ * `status`/`failReason`; allowances with `tokenAddress` and `preAmount`/`postAmount`; balance changes with
+ * `contractAddress`, `change` as a signed integer in base units, and `owner`). Neither has yet been checked
+ * against a captured real preview.
+ *
+ * `wallet` is the previewing wallet (--from, or the session's): balance changes of other addresses are not ours
+ * to judge.
  */
-export function assessPreview(m: ParsedManifest | null, raw: unknown): { reasons: Reason[]; requestId?: string; refused?: string; parsedTx?: unknown } {
+export function assessPreview(
+  m: ParsedManifest | null,
+  raw: unknown,
+  opts: { wallet?: Address } = {},
+): { reasons: Reason[]; requestId?: string; refused?: string; parsedTx?: unknown } {
   const reasons: Reason[] = [];
   const r = (raw ?? {}) as Record<string, unknown>;
   if (r.success === false) {
     const err = (r.error ?? {}) as Record<string, unknown>;
+    const errData = (err.data ?? {}) as Record<string, unknown>;
     const refused = `${String(err.code ?? "")} ${String(err.name ?? "")}`.trim() || "preview failed";
-    reasons.push({ level: "block", text: `the wallet refused to preview this call (${refused}): ${String(err.message ?? "")}`.trim() });
+    const why = [err.message, errData.blockReason].filter((x) => typeof x === "string" && x).filter((x, i, a) => a.indexOf(x) === i).join("; ");
+    const failed = String(err.code) === "351805";
+    reasons.push({
+      level: "block",
+      text: `${failed ? "the simulation failed" : "the wallet refused to preview this call"} (${refused})${why ? `: ${why}` : ""}`,
+    });
     return { reasons, refused };
   }
   const data = ((r.data ?? r) as Record<string, unknown>) ?? {};
@@ -427,16 +462,28 @@ export function assessPreview(m: ParsedManifest | null, raw: unknown): { reasons
   if (allowances === null) reasons.push({ level: "warn", text: "the preview did not include allowance changes; review the approvals by hand" });
   for (const a of allowances ?? []) {
     const spender = pick(a, ["spender", "spenderAddress", "approveTo", "approvedAddress", "operator"]);
-    const token = pick(a, ["tokenContract", "token", "tokenAddress", "contractAddress", "asset"]);
-    if (typeof spender !== "string" || typeof token !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(spender) || !/^0x[0-9a-fA-F]{40}$/.test(token)) {
+    const token = pick(a, ["tokenContract", "tokenAddress", "token", "contractAddress", "asset"]);
+    if (typeof spender !== "string" || typeof token !== "string" || !ADDRESS_RE.test(spender) || !ADDRESS_RE.test(token)) {
       reasons.push({ level: "warn", text: `allowance change in an unrecognised format, check it by hand: ${JSON.stringify(a).slice(0, 160)}` });
       continue;
     }
-    const rawKey = a.rawAmount !== undefined && a.rawAmount !== null;
-    const amount = rawKey ? a.rawAmount : pick(a, ["amount", "value", "allowance", "newAllowance", "approveAmount"]);
-    const unlimited =
-      pick(a, ["isUnlimited", "isMax", "unlimited", "isInfinite"]) === true || (typeof amount === "string" && /^(unlimited|infinite|max)$/i.test(amount.trim()));
+    // base-unit keys first (rawAmount, or the simulate schema's postAmount), then decimal ones
+    const rawAmount = pick(a, ["rawAmount", "postAmount"]);
+    const rawKey = rawAmount !== undefined;
+    const amount = rawKey ? rawAmount : pick(a, ["amount", "value", "allowance", "newAllowance", "approveAmount"]);
     const symbol = String(a.tokenSymbol ?? infoFor(token)?.symbol ?? "");
+    const decimals = decimalsOf(pick(a, ["tokenDecimals", "decimals"]) ?? infoFor(token)?.decimals);
+    const units = baseUnits(amount, decimals, rawKey);
+    const before = baseUnits(a.preAmount, null, true);
+    const unlimited =
+      pick(a, ["isUnlimited", "isMax", "unlimited", "isInfinite"]) === true ||
+      (typeof amount === "string" && /^(unlimited|infinite|max)$/i.test(amount.trim())) ||
+      units === MAX_UINT256;
+    // a revoke or a lower allowance only takes power away: never blocked, whoever the spender is
+    if (!unlimited && units !== null && (units === 0n || (before !== null && units <= before))) {
+      reasons.push({ level: "ok", text: `${units === 0n ? "revokes" : "lowers"} the${symbol ? ` ${symbol}` : ""} allowance of ${label(m, spender as Address)}` });
+      continue;
+    }
     if (unlimited) reasons.push({ level: "block", text: `simulation shows an approval with no cap${symbol ? ` on ${symbol}` : ""} to ${spender}` });
     const flow = m?.onchain.flows.find((f) => f.kind === 0 && isAddressEqual(f.token, token as Address) && isAddressEqual(f.counterparty, spender as Address));
     if (!flow) {
@@ -444,9 +491,6 @@ export function assessPreview(m: ParsedManifest | null, raw: unknown): { reasons
       continue;
     }
     if (unlimited) continue;
-    const decimalsRaw = pick(a, ["tokenDecimals", "decimals"]) ?? infoFor(token)?.decimals;
-    const decimals = decimalsRaw === undefined || decimalsRaw === null || !Number.isInteger(Number(decimalsRaw)) ? null : Number(decimalsRaw);
-    const units = baseUnits(amount, decimals, rawKey);
     if (units === null) {
       reasons.push({ level: "warn", text: `approval of ${String(amount)} ${symbol} to ${label(m, spender as Address)}: could not compare it with the declared cap (unknown token decimals); check it by hand` });
     } else if (units > flow.cap) {
@@ -457,12 +501,63 @@ export function assessPreview(m: ParsedManifest | null, raw: unknown): { reasons
   }
   const authority = Array.isArray(sim.authorityChanges) ? (sim.authorityChanges as unknown[]) : [];
   if (authority.length) reasons.push({ level: "block", text: `simulation shows ${authority.length} authority/permission change(s) on the wallet` });
+
+  // Balance changes. Tokens can leave the wallet without any approval in this call (a router spending an old
+  // allowance), so token outflows are held to the declared flows. Native BNB is not: from a wallet it leaves only
+  // as msg.value (which check-call holds to maxValueWei exactly) plus gas, and delegating the wallet is blocked
+  // above, so a native change is shown, not judged.
   const balances = Array.isArray(sim.balanceChanges) ? (sim.balanceChanges as Record<string, unknown>[]) : [];
   for (const b of balances) {
-    const amount = String(pick(b, ["amount", "change", "value", "delta"]) ?? "");
-    const symbol = String(pick(b, ["symbol", "tokenSymbol", "token"]) ?? "");
-    if (amount) reasons.push({ level: "info", text: `balance change: ${amount} ${symbol}` });
+    const tokenKeys = ["contractAddress", "tokenContract", "tokenAddress", "token"];
+    const tokenRaw = pick(b, tokenKeys);
+    const token = typeof tokenRaw === "string" ? tokenRaw.trim() : "";
+    const tokenType = String(b.tokenType ?? "").toLowerCase();
+    const native = (tokenKeys.some((k) => k in b) && NATIVE_MARKERS.has(token.toLowerCase())) || /^(native|coin|bnb)$/.test(tokenType);
+    const tokenAddr = !native && ADDRESS_RE.test(token) ? getAddress(token) : null;
+    const owner = pick(b, ["owner", "address", "account"]);
+    const ownerAddr = typeof owner === "string" && ADDRESS_RE.test(owner) ? getAddress(owner) : null;
+    if (ownerAddr && opts.wallet && !isAddressEqual(ownerAddr, opts.wallet)) continue;
+
+    const rawKey = b.change !== undefined && b.change !== null;
+    const value = rawKey ? b.change : pick(b, ["amount", "delta"]);
+    const text = typeof value === "number" || typeof value === "string" ? String(value).trim() : "";
+    const info = tokenAddr ? infoFor(tokenAddr) : undefined;
+    const symbol = String(pick(b, ["symbol", "tokenSymbol"]) ?? info?.symbol ?? (native ? "BNB" : ""));
+    const decimals = decimalsOf(pick(b, ["tokenDecimals", "decimals"]) ?? info?.decimals ?? (native ? 18 : undefined));
+    const units = signedUnits(text, decimals, rawKey && /^[+-]?[0-9]+$/.test(text));
+    if (units === null || (!native && !tokenAddr)) {
+      reasons.push({ level: "warn", text: `balance change in an unrecognised format, check it by hand: ${JSON.stringify(b).slice(0, 160)}` });
+      continue;
+    }
+    if (units === 0n) continue;
+    const size = units < 0n ? -units : units;
+    const shown = decimals === null ? `${size} base units of ${symbol || tokenAddr}` : `${formatUnits(size, decimals)} ${symbol || tokenAddr}`;
+    const whose = ownerAddr && !opts.wallet ? ` (${ownerAddr})` : "";
+    if (native) {
+      reasons.push({ level: "info", text: `${units < 0n ? "sends" : "receives"} ${shown}${whose}; native value is checked exactly by check-call` });
+      continue;
+    }
+    if (units > 0n) {
+      reasons.push({ level: "info", text: `receives ${shown}${whose}` });
+      continue;
+    }
+    if (!m) {
+      reasons.push({ level: "warn", text: `simulation shows ${shown} leaving the wallet${whose}, and the skill declares nothing to compare it with` });
+      continue;
+    }
+    // without --from, an outflow of some other address (a pool paying out) can't be told from ours: warn, don't block
+    const level = ownerAddr && !opts.wallet ? "warn" : "block";
+    const caps = m.onchain.flows.filter((f) => isAddressEqual(f.token, tokenAddr as Address)).map((f) => f.cap);
+    const cap = caps.reduce<bigint | null>((x, c) => (x === null || c > x ? c : x), null);
+    if (cap === null) {
+      reasons.push({ level, text: `simulation shows ${shown} leaving the wallet${whose}, a token the skill did not declare${level === "warn" ? " (pass --from <wallet> to check only yours)" : ""}` });
+    } else if (size > cap) {
+      reasons.push({ level, text: `simulation shows ${shown} leaving the wallet${whose}, more than the declared cap (${cap} base units)` });
+    } else {
+      reasons.push({ level: "ok", text: `${shown} leaves the wallet${whose}, within the declared cap` });
+    }
   }
+
   const risks = (data.risks ?? {}) as { riskDetails?: unknown; addresses?: unknown };
   for (const d of Array.isArray(risks.riskDetails) ? (risks.riskDetails as Record<string, unknown>[]) : []) {
     reasons.push({ level: "warn", text: `Binance risk check${d.riskType ? ` (${String(d.riskType)})` : ""}: ${String(d.title ?? d.code ?? "risk")}${d.description ? `: ${String(d.description)}` : ""}` });
@@ -475,15 +570,20 @@ export function assessPreview(m: ParsedManifest | null, raw: unknown): { reasons
   if (!isZeroCode(sim.simulationCode)) {
     reasons.push({ level: "warn", text: `the simulation did not succeed (code ${String(sim.simulationCode)}${sim.simulationErrorDetail ? `: ${String(sim.simulationErrorDetail)}` : ""})` });
   }
+  if (sim.status !== undefined && sim.status !== null && String(sim.status).toUpperCase() !== "SUCCESS") {
+    reasons.push({ level: "warn", text: `the simulation did not succeed (status ${String(sim.status)}${sim.failReason ? `: ${String(sim.failReason)}` : ""})` });
+  }
   if (data.requireConfirmation === true) reasons.push({ level: "info", text: "the Binance App will also ask for confirmation" });
   if (!m) reasons.push({ level: "warn", text: "the skill declares no permissions; nothing to compare against" });
   return { reasons, ...(typeof data.requestId === "string" ? { requestId: data.requestId } : {}), ...(data.parsedTx ? { parsedTx: data.parsedTx } : {}) };
 }
 
-/** countersign check-preview --skill <dir> --preview <file|-|json>: compare Binance's simulation to the manifest. */
+/** countersign check-preview --skill <dir> --preview <file|-|json> [--from <wallet>]: compare Binance's simulation to the manifest. */
 export async function cmdCheckPreview(args: Args): Promise<Result> {
   const skill = await loadSkill(skillArg(args));
-  const { reasons, requestId, refused, parsedTx } = assessPreview(skill.manifest, await readPreviewArg(args));
+  const from = flag(args, "from");
+  const wallet = from ? addressArg(from, "--from") : (await loadSession())?.wallet;
+  const { reasons, requestId, refused, parsedTx } = assessPreview(skill.manifest, await readPreviewArg(args), wallet ? { wallet } : {});
   const verdict = verdictOf(reasons);
   return withRiskNotice({
     ok: true,

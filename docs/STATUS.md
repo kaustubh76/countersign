@@ -9,9 +9,9 @@
 
 - [x] **M0** Nov 26: scaffold, env/keys, notes, user kit.
 - [~] **M1** Nov 26–28: contracts.
-  - [x] Built: SkillRegistry 12.3 KB (several attesters, `checkCall`), Countersign 5.0 KB, GuardedExecutor 1.7 KB.
-  - [x] Tested: 42 unit/fuzz tests, plus 2 fork tests against the real Agent ID.
-  - [x] `DeployLocal` works, and the mainnet deploy of all three is simulated: ≈0.00028 BNB at 0.05 gwei (5.68 M gas).
+  - [x] Built: SkillRegistry 13.8 KB (several attesters, `checkCall`, anchors endorsed by owner, admin or proven deployer), Countersign 5.0 KB, GuardedExecutor 1.7 KB.
+  - [x] Tested: 46 unit/fuzz tests, plus 2 fork tests against the real Agent ID.
+  - [x] `DeployLocal` works, and the mainnet deploy of all three is simulated: ≈0.0003 BNB at 0.05 gwei. Re-run Nov 30 after the endorsement change: the same three addresses.
   - [ ] Mainnet broadcast, blocked on deployer funding and the user's go-ahead.
   - [ ] BscScan and Sourcify verification.
 - [~] **M2** Nov 27–29: core, author flow, redline.
@@ -24,7 +24,7 @@
   - Ruleset v1 (C1–C5, I1–I3, claims).
   - User commands: check-install, check-call, check-preview, session, countersign/report, status.
   - SKILL.md.
-  - `scripts/e2e-local.sh`: 12 green steps on anvil.
+  - `scripts/e2e-local.sh`: 17 green steps on anvil.
 - [x] **M4** web: **live at https://countersign-proof.vercel.app** since Nov 27.
   - Repo: https://github.com/kaustubh76/countersign (public). CI is green.
   - Vercel: project `countersign-proof` (`prj_FP5KLQ2xOJhGZeyoiWpF8ovMgIHj`) is git-connected, so every push to `main` deploys to production.
@@ -77,8 +77,14 @@
     - **Deploy-day kit**: `scripts/deploy-mainnet.sh` (dry run by default; broadcast only with `--broadcast` and `CONFIRM_MAINNET=yes`), the BscScan form inputs in `notes/verify/`, `scripts/patch-deployments.mjs`.
     - **Onboarding prep**: all 18 public skills scanned (14 with no failing red line); a private outreach draft per team in `notes/outreach-drafts-2026-11-30.md`; `notes/user-kit.md` refreshed.
     - **RL4 on /check's local-folder mode** via `POST /api/v1/contracts` (addresses only; files stay in the browser).
-  - **Still not proven** (needs the user's paired `baw`): a real `baw contract-call preview` through `check-preview` (kill criterion #1), and one real session with the Agentic Wallet end to end. Comparing preview balance changes with declared caps waits on that real preview.
+  - **Dec 1, check-preview finished from Binance's published schema.** Binance's Web3 Wallet SDK (`binance-web3-connector`, `SimulateTransactionsResponseData*`) documents the simulation's balance changes (`contractAddress`, `change` as a signed integer in base units, `owner`) and a second allowance shape (`tokenAddress`, `preAmount`/`postAmount`).
+    - Tokens leaving the wallet are now held to the declared flows: an undeclared token or more than its cap blocks, which catches a router spending an *old* allowance that `check-call` can't see. Native BNB is shown, not judged (it leaves a wallet only as the call's value, which `check-call` checks exactly, plus gas). `--from` (or the session's wallet) limits it to the user's own changes; without it an outflow only warns.
+    - **Fixed a false block:** revoking or lowering an allowance for an undeclared spender was blocked. It never is now.
+    - `status`/`failReason` and `351805` ("the simulation failed") are read. 8 new tests use the SDK's published fixtures.
+    - `scripts/deploy-mainnet.sh`: failing tests after the `DEPLOYMENTS[56]` patch didn't stop it (`a && b` never trips `set -e`); now they do.
+  - **Still not proven** (needs the user's paired `baw`): a real `baw contract-call preview` through `check-preview` (kill criterion #1), and one real session with the Agentic Wallet end to end. Every preview shape we read is Binance's *published* format; none is yet a captured preview from the user's wallet.
 - [ ] **M5** Nov 27–Dec 6: genuine onboarding. Unique Agent ID gates: 10 by Dec 1, 20 by Dec 4, 30 by Dec 6.
+  - Dec 1: **gate missed, 0 so far.** Nothing on-chain exists before the deploy, and the outreach drafts are not sent yet.
 - [~] **M6** Dec 4–7.
   - [x] README, threat model, manifest spec and hash spec.
   - [x] Demo script, plus `demo/make-attack-skill.mjs`.
@@ -94,7 +100,7 @@
 export PATH="$HOME/.foundry/bin:$HOME/Library/pnpm:$PATH"
 (cd contracts && forge test)                                                  # 46 tests
 (cd contracts && RUN_FORK_TESTS=true forge test --match-path 'test/fork/*')   # real Agent ID on BSC
-pnpm -r test                                                                  # 190 tests (core 61, redline 54, web 60, companion 15)
+pnpm -r test                                                                  # 198 tests (core 61, redline 54, web 60, companion 23)
 RUN_NET_TESTS=1 pnpm --filter @countersign/redline test                       # RL4 live on BSC contracts (Sourcify)
 scripts/e2e-local.sh                                                          # 17 steps on anvil
 scripts/install-check.sh                                                      # the published skill installs byte-identical
@@ -133,7 +139,7 @@ Full steps are in `notes/user-kit.md`. In order of urgency:
 
 Earlier notes:
 
-- Fund the deployer (≈0.005 BNB) and the attester (≈0.002 BNB). On Nov 27 the user said funding isn't available yet.
+- Fund the deployer (≈0.003 BNB) and the attester (≈0.001 BNB). On Nov 27 the user said funding isn't available yet.
 - Verification path: Etherscan's free API no longer covers BNB Chain (Etherscan KB, late 2025), so a free `ETHERSCAN_API_KEY` won't verify on BscScan. Plan: `forge verify-contract --verifier sourcify` (keyless), and BscScan's free web "Verify & Publish" with the standard-JSON input. A paid key is optional.
 - Pair `baw`, enable Developer Mode, and run the 2 preview-only checks (`notes/user-kit.md`).
 - ~~Create the GitHub repo and the Vercel project~~: done Nov 27.
