@@ -133,7 +133,7 @@ git submodule update --init --recursive && pnpm install
 (cd contracts && forge test)                                                  # 46 unit + fuzz tests
 (cd contracts && RUN_FORK_TESTS=true BSC_RPC_URL=https://bsc-dataseed.bnbchain.org \
    forge test --match-path 'test/fork/*')                                     # against the real Agent ID registry
-pnpm -r test                                                                  # 215 tests: hashing, manifests, verifier, red lines, RL4, pre-flight
+pnpm -r test                                                                  # 218 tests: hashing, manifests, verifier, red lines, RL4, pre-flight
 RUN_NET_TESTS=1 pnpm --filter @countersign/redline test                       # RL4 on real BSC contracts (Sourcify), and Binance's 21 skills pass
 scripts/e2e-local.sh                                                          # 17 steps on a local chain
 ```

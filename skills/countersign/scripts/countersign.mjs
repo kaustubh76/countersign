@@ -22573,16 +22573,52 @@ function skillFilesFromTarball(gz, path) {
   if (files.length === 0) throw new ContentFetchError(`no files under "${path}" in the tarball`);
   return files;
 }
-async function fetchGithubSkill(uri, fetchImpl = fetch) {
-  const ref = parseGithubTreeUrl(uri);
-  if (!ref) throw new ContentFetchError(`unsupported contentURI (need a GitHub tree URL pinned to a commit): ${uri}`);
+var MAX_TARBALL_BYTES = 50 * 1024 * 1024;
+var TOO_LARGE = "repository tarball larger than 50 MB";
+async function readCapped(res, cap) {
+  if (Number(res.headers.get("content-length") ?? 0) > cap) {
+    await res.body?.cancel();
+    return null;
+  }
+  if (!res.body) {
+    const all = new Uint8Array(await res.arrayBuffer());
+    return all.length > cap ? null : all;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > cap) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const c of chunks) {
+    out.set(c, o);
+    o += c.length;
+  }
+  return out;
+}
+async function fetchTarballFiles(ref, fetchImpl, cap) {
   const url = `https://codeload.github.com/${ref.owner}/${ref.repo}/tar.gz/${ref.commit}`;
   const res = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(2e4) });
   if (!res.ok) throw new ContentFetchError(`GET ${url} → ${res.status}`);
-  const gz = new Uint8Array(await res.arrayBuffer());
-  if (gz.length > 50 * 1024 * 1024) throw new ContentFetchError("repository tarball larger than 50 MB");
+  const gz = await readCapped(res, cap);
+  if (!gz) throw new ContentFetchError(TOO_LARGE);
   return skillFilesFromTarball(gz, ref.path);
 }
+async function fetchGithubSkill(uri, fetchImpl = fetch) {
+  const ref = parseGithubTreeUrl(uri);
+  if (!ref) throw new ContentFetchError(`unsupported contentURI (need a GitHub tree URL pinned to a commit): ${uri}`);
+  return fetchTarballFiles(ref, fetchImpl, MAX_TARBALL_BYTES);
+}
+var MAX_API_BYTES = 20 * 1024 * 1024;
 
 // ../core/src/verifier.ts
 var TOPIC_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";

@@ -116,13 +116,130 @@ export function skillFilesFromTarball(gz: Uint8Array, path: string): SkillFile[]
   return files;
 }
 
-export async function fetchGithubSkill(uri: string, fetchImpl: typeof fetch = fetch): Promise<SkillFile[]> {
-  const ref = parseGithubTreeUrl(uri);
-  if (!ref) throw new ContentFetchError(`unsupported contentURI (need a GitHub tree URL pinned to a commit): ${uri}`);
+const MAX_TARBALL_BYTES = 50 * 1024 * 1024;
+const TOO_LARGE = "repository tarball larger than 50 MB";
+
+/** The body, or null as soon as it passes `cap` bytes (a huge repository is not downloaded to find that out). */
+async function readCapped(res: Response, cap: number): Promise<Uint8Array | null> {
+  if (Number(res.headers.get("content-length") ?? 0) > cap) {
+    await res.body?.cancel();
+    return null;
+  }
+  if (!res.body) {
+    const all = new Uint8Array(await res.arrayBuffer());
+    return all.length > cap ? null : all;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > cap) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const c of chunks) {
+    out.set(c, o);
+    o += c.length;
+  }
+  return out;
+}
+
+async function fetchTarballFiles(ref: GithubRef, fetchImpl: typeof fetch, cap: number): Promise<SkillFile[]> {
   const url = `https://codeload.github.com/${ref.owner}/${ref.repo}/tar.gz/${ref.commit}`;
   const res = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new ContentFetchError(`GET ${url} → ${res.status}`);
-  const gz = new Uint8Array(await res.arrayBuffer());
-  if (gz.length > 50 * 1024 * 1024) throw new ContentFetchError("repository tarball larger than 50 MB");
+  const gz = await readCapped(res, cap);
+  if (!gz) throw new ContentFetchError(TOO_LARGE);
   return skillFilesFromTarball(gz, ref.path);
+}
+
+/**
+ * The canonical way to read a registered version's files: GitHub's tarball of the pinned commit (what the content
+ * hash is defined over). Strict: no fallback, because the API's copy can differ (export-ignore).
+ */
+export async function fetchGithubSkill(uri: string, fetchImpl: typeof fetch = fetch): Promise<SkillFile[]> {
+  const ref = parseGithubTreeUrl(uri);
+  if (!ref) throw new ContentFetchError(`unsupported contentURI (need a GitHub tree URL pinned to a commit): ${uri}`);
+  return fetchTarballFiles(ref, fetchImpl, MAX_TARBALL_BYTES);
+}
+
+interface TreeEntry {
+  path: string;
+  type: string;
+  mode?: string;
+  size?: number;
+}
+const MAX_API_FILES = 1000;
+const MAX_API_BYTES = 20 * 1024 * 1024;
+
+/** Every entry under the folder, through GitHub's API: the recursive tree, or a walk when the tree is truncated. */
+async function listFolderViaApi(ref: GithubRef, fetchImpl: typeof fetch, headers: Record<string, string>): Promise<TreeEntry[]> {
+  const api = `https://api.github.com/repos/${ref.owner}/${ref.repo}`;
+  const dir = ref.path.replace(/^\/+|\/+$/g, "");
+  const res = await fetchImpl(`${api}/git/trees/${ref.commit}?recursive=1`, { headers, signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new ContentFetchError(`GitHub API ${res.status} listing ${ref.owner}/${ref.repo}`);
+  const listing = (await res.json()) as { truncated?: boolean; tree: TreeEntry[] };
+  if (!listing.truncated) return listing.tree.filter((e) => !dir || e.path.startsWith(`${dir}/`));
+  const out: TreeEntry[] = [];
+  const walk = async (d: string, depth: number): Promise<void> => {
+    if (depth > 8) throw new ContentFetchError("skill folder nested too deep");
+    const r = await fetchImpl(`${api}/contents/${d.split("/").map(encodeURIComponent).join("/")}?ref=${ref.commit}`, { headers, signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) throw new ContentFetchError(`GitHub API ${r.status} listing ${d}`);
+    for (const e of (await r.json()) as { path: string; type: string; size?: number }[]) {
+      if (e.type === "dir") await walk(e.path, depth + 1);
+      else out.push({ path: e.path, type: "blob", ...(e.type === "symlink" ? { mode: "120000" } : {}), size: e.size });
+      if (out.length > MAX_API_FILES) throw new ContentFetchError(`more than ${MAX_API_FILES} files in the skill folder`);
+    }
+  };
+  await walk(dir, 0);
+  return out;
+}
+
+/**
+ * For the Red-Line Check of any public skill folder: the tarball, or, when the whole repository is too big to
+ * download (or too slow), just the folder through GitHub's API. Reports say which (`via`). Never use this for a
+ * registered version's content hash: see `fetchGithubSkill`.
+ */
+export async function fetchGithubSkillFolder(
+  uri: string,
+  fetchImpl: typeof fetch = fetch,
+  opts: { maxTarballBytes?: number; githubToken?: string } = {},
+): Promise<{ files: SkillFile[]; via: "tarball" | "api" }> {
+  const ref = parseGithubTreeUrl(uri);
+  if (!ref) throw new ContentFetchError(`unsupported contentURI (need a GitHub tree URL pinned to a commit): ${uri}`);
+  try {
+    return { files: await fetchTarballFiles(ref, fetchImpl, opts.maxTarballBytes ?? MAX_TARBALL_BYTES), via: "tarball" };
+  } catch (e) {
+    const tooBig = e instanceof ContentFetchError && e.message === TOO_LARGE;
+    const slow = (e as Error).name === "TimeoutError" || (e as Error).name === "AbortError";
+    if (!tooBig && !slow) throw e;
+  }
+  const headers: Record<string, string> = { accept: "application/vnd.github+json", ...(opts.githubToken ? { authorization: `Bearer ${opts.githubToken}` } : {}) };
+  const entries = await listFolderViaApi(ref, fetchImpl, headers);
+  const dir = ref.path.replace(/^\/+|\/+$/g, "");
+  if (entries.some((e) => e.mode === "120000")) throw new ContentFetchError("symlink inside the skill");
+  const blobs = entries.filter((e) => e.type === "blob");
+  if (!blobs.length) throw new ContentFetchError(`no files under "${dir}"`);
+  if (blobs.length > MAX_API_FILES) throw new ContentFetchError(`more than ${MAX_API_FILES} files in the skill folder`);
+  if (blobs.reduce((n, e) => n + (e.size ?? 0), 0) > MAX_API_BYTES) throw new ContentFetchError("skill folder larger than 20 MB");
+  const files: SkillFile[] = [];
+  for (let i = 0; i < blobs.length; i += 8) {
+    const batch = await Promise.all(
+      blobs.slice(i, i + 8).map(async (b) => {
+        const url = `https://raw.githubusercontent.com/${ref.owner}/${ref.repo}/${ref.commit}/${b.path.split("/").map(encodeURIComponent).join("/")}`;
+        const r = await fetchImpl(url, { signal: AbortSignal.timeout(20_000) });
+        if (!r.ok) throw new ContentFetchError(`GET ${url} → ${r.status}`);
+        return { path: dir ? b.path.slice(dir.length + 1) : b.path, bytes: new Uint8Array(await r.arrayBuffer()) };
+      }),
+    );
+    files.push(...batch);
+  }
+  return { files, via: "api" };
 }

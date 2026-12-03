@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAddress, type Address } from "viem";
-import { FLAG_ANCHOR, fetchGithubSkill, hashSkillFiles, MANIFEST_FILE, parseManifest, type ParsedManifest } from "@countersign/core";
+import { FLAG_ANCHOR, fetchGithubSkillFolder, hashSkillFiles, MANIFEST_FILE, parseManifest, type ParsedManifest } from "@countersign/core";
 import { brandOwnerOf, checkSkill, contractCandidates, reportHash } from "@countersign/redline";
 import { analyzeForCheck, RL4_CHAIN_ID } from "@/lib/rl4";
 
@@ -41,7 +41,8 @@ export async function POST(req: Request) {
   const bad = given.find((a: string) => !isAddress(a, { strict: false })) as string | undefined;
   if (bad) return NextResponse.json({ error: `not an address: ${bad.slice(0, 60)}` }, { status: 400 });
   try {
-    const files = await fetchGithubSkill(uri);
+    // a repository too big to download whole is read folder by folder through GitHub's API (`via: "api"`)
+    const { files, via } = await fetchGithubSkillFolder(uri, fetch, { githubToken: process.env.GITHUB_TOKEN });
     const { contentHash } = hashSkillFiles(files);
     const manifestFile = files.find((f) => f.path === MANIFEST_FILE);
     let parsed: ParsedManifest | null = null;
@@ -68,7 +69,7 @@ export async function POST(req: Request) {
     const onChain = (parsed?.chainId ?? RL4_CHAIN_ID) === RL4_CHAIN_ID;
     const contracts = onChain ? await analyzeForCheck(contractCandidates(files, parsed, given)) : undefined;
     const report = checkSkill(files, { projectContracts: given, brandOwner: brandOwnerOf(uri), ...(contracts ? { contracts } : {}) });
-    return NextResponse.json({ uri, contentHash, fileCount: files.length, manifest, manifestProblem, reportHash: reportHash(report), report });
+    return NextResponse.json({ uri, via, contentHash, fileCount: files.length, manifest, manifestProblem, reportHash: reportHash(report), report });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 422 });
   }

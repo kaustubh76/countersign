@@ -118,7 +118,7 @@
 export PATH="$HOME/.foundry/bin:$HOME/Library/pnpm:$PATH"
 (cd contracts && forge test)                                                  # 46 tests
 (cd contracts && RUN_FORK_TESTS=true forge test --match-path 'test/fork/*')   # real Agent ID on BSC
-pnpm -r test                                                                  # 215 tests (core 61, redline 71, web 60, companion 23)
+pnpm -r test                                                                  # 218 tests (core 64, redline 71, web 60, companion 23)
 RUN_NET_TESTS=1 pnpm --filter @countersign/redline test                       # RL4 live on BSC contracts (Sourcify) + all 21 Binance skills pass
 scripts/e2e-local.sh                                                          # 17 steps on anvil
 scripts/install-check.sh                                                      # the published skill installs byte-identical
