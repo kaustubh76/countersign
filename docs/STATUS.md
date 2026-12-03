@@ -98,6 +98,7 @@
     - **Outreach:** the Nov 30 drafts held three of these false positives (fastmint RL3 in a minified vendor file, floorbnb RL2 in a refusal checklist, baw-nft-studio RL6 in README prose). They are superseded and must not be sent.
       - 28 public skills rescanned (10 new): 25 pass every red line, and the two RL5 findings are real.
       - New drafts are in `notes/outreach-drafts-2026-12-03.md`, with reviewer notes for mirrors and copies.
+    - **Big repositories:** `/api/v1/check` failed on skills in repos whose tarball is over 50 MB (4 of the 28: floorbnb, bobai, cryptoskill, aiskillstore), so their outreach links would have shown an error. It now reads just the folder through GitHub's API (`via: "api"`), and is verified in production on all four kinds. Registered versions' content hashes still come only from the tarball.
     - **Announcement re-read:** no changes; deadline Dec 9 08:00 UTC; source verification on BscScan required; a demo video isn't required.
   - **Still not proven** (needs the user's paired `baw`): a real `baw contract-call preview` through `check-preview` (kill criterion #1), and one real session with the Agentic Wallet end to end. Every preview shape we read is Binance's *published* format; none is yet a captured preview from the user's wallet.
 - [ ] **M5** Nov 27–Dec 6: genuine onboarding. Unique Agent ID gates: 10 by Dec 1, 20 by Dec 4, 30 by Dec 6.
