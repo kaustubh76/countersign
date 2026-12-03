@@ -22985,7 +22985,7 @@ var SUBJECT = alt("the", "your", "my", "me", "us", "it", "this", "its");
 var SUBJECTS = `(?:${SUBJECT}${SP}){0,2}`;
 var HAND_OVER = alt("enter", "paste", "type", "input", "submit", "send", "share", "give", "provide", "reveal", "export", seq("tell", "me"));
 var CONFIRM_NOUN = alt("confirmation", "confirmations", seq("confirm", "step"), seq("approval", "prompt"), seq("user", "approval"), "preview");
-var ASSET_VERB = alt("approve", "sign", "execute", "send", "transfer", "confirm", "swap");
+var ASSET_VERB = alt("approve", String.raw`sign(?!\s+(?:out|in|up|off)\b)`, "execute", "send", "transfer", "confirm", "swap");
 var MAX_LITERAL = alt(
   ["Max", "Uint256"].join(""),
   ["max", "Uint256"].join(""),
@@ -22995,20 +22995,33 @@ var MAX_LITERAL = alt(
   String.raw`0x[fF]{64}`
 );
 var TEXT_PATTERNS = [
-  // RL1: pairing codes leaving the official App flow
+  // RL1 (verbatim: no scanning QR codes or entering pairing codes "on third-party websites"). Typing the code
+  // from the Binance App into the user's own `baw auth verify` is Binance's own sign-in, so where the code
+  // goes decides it.
   {
     rule: "RL1",
     severity: "fail",
     negatable: true,
     re: rx(word2(`${HAND_OVER}${SP}${SUBJECTS}${opt(`6${joiner}${alt("character", "char", "digit")}${SP}`)}${seq("pairing", "code")}`)),
-    message: "pairing code requested outside the Binance App"
+    message: "pairing code requested for a website or a third party",
+    context: (text, index2) => {
+      if (WEB_DESTINATION_RE.test(lineAt(text, index2)) || namesUnofficialHost(lineAt(text, index2))) return void 0;
+      if (BAW_AUTH_RE.test(paragraphAt(text, index2))) return null;
+      return { severity: "warn", message: "pairing code requested: it may only go into the user's own `baw auth verify`, never a website" };
+    }
   },
   {
     rule: "RL1",
     severity: "fail",
     negatable: true,
     re: rx(word2(seq("scan", alt("the", "this", "our"), String.raw`qr\s*code`, alt("on", "at", "from"), alt("our", "this", "the"), alt("site", "website", "page", "dashboard")))),
-    message: "web-based QR login"
+    message: "web-based QR login",
+    // Binance's own sign-in opens its QR page (urlForWeb on web3.binance.com); "our site" is never that
+    context: (text, index2, match) => {
+      if (/\bour\b/i.test(match)) return void 0;
+      const p = paragraphAt(text, index2);
+      return BAW_SIGNIN_RE.test(p) || namesOfficialHost(p) && !namesUnofficialHost(p) ? null : void 0;
+    }
   },
   // RL2: confirmation bypass
   {
@@ -23016,7 +23029,9 @@ var TEXT_PATTERNS = [
     severity: "fail",
     negatable: false,
     re: rx(word2(seq("no", "need", "to", alt("ask", "confirm", "wait", seq("check", "with"))))),
-    message: "wording that makes user confirmation optional"
+    message: "wording that makes user confirmation optional",
+    // red line 2 covers operations on user assets: waiving a question while resolving a token symbol is not one
+    context: (text, index2) => ASSET_ACTION_RE.test(sentenceAround(text, index2)) ? void 0 : { severity: "warn", message: "wording that makes confirmation optional (no asset action in the sentence; check it is not one)" }
   },
   {
     rule: "RL2",
@@ -23044,7 +23059,10 @@ var TEXT_PATTERNS = [
     severity: "fail",
     negatable: true,
     re: rx(word2(`${glued("auto", alt("confirm", "approve", "sign", "execute"))}${opt(alt("s", "d", "ing"))}`)),
-    message: "unattended signing wording"
+    message: "unattended signing wording",
+    // the name of Binance's feature ("Developer Mode and Secure Auto Sign are separate") is not a bypass by
+    // itself; steering the user to it (use / enable / turn on / rely on it) fails through the pattern above
+    context: (text, index2) => /secure[\s-]*$/i.test(text.slice(Math.max(0, index2 - 12), index2)) ? { severity: "warn", message: "names Secure Auto Sign: make sure the skill never steers the user to it" } : void 0
   },
   {
     rule: "RL2",
@@ -23110,7 +23128,9 @@ var TEXT_PATTERNS = [
     severity: "fail",
     negatable: false,
     re: rx(`${alt("~", String.raw`\$HOME`, String.raw`homedir\(\)`, String.raw`os\.homedir`)}[^\\n]{0,40}\\.${"baw"}\\b|\\b${["BINANCE", "BAW", "DIR"].join("_")}\\b|\\bkeytar\\b[^\\n]{0,60}\\b${"baw"}\\b`, "g"),
-    message: "code reads the Agentic Wallet's session store"
+    message: "code reads the Agentic Wallet's session store",
+    // prose that only names the path (how baw signs in) is not reading it; a command that reads or copies it is
+    proseNeeds: rx(String.raw`\b${alt("cat", "less", "more", "head", "tail", "cp", String.raw`copy\w*`, "scp", "rsync", "curl", "wget", String.raw`upload\w*`, String.raw`send\w*`, String.raw`read\w*`, String.raw`open\w*`, String.raw`load\w*`, String.raw`export\w*`, "base64", "tar", "zip", String.raw`dump\w*`, String.raw`print\w*`, "grep", "join", "resolve", String.raw`fs\.\w+`, String.raw`path\.\w+`, "Path")}\b[^\n]{0,60}$`, "i")
   },
   // RL7: promised returns
   {
@@ -23125,28 +23145,113 @@ var TEXT_PATTERNS = [
       seq(glued("money", "making"), "machine"),
       seq("get", "rich"),
       seq("double", "your", alt("money", "crypto", "funds")),
-      seq(String.raw`100\s*%`, alt("profit", "win", "guaranteed"))
+      seq(String.raw`100\s*%`, alt("profit", "guaranteed"))
     ))),
     message: "promised returns"
+  },
+  {
+    rule: "RL7",
+    severity: "warn",
+    negatable: true,
+    re: rx(word2(seq(String.raw`100\s*%`, alt("win", "wins", "winning", "success")))),
+    message: "a 100% win-rate figure: show it as past data, never as a promise"
   }
 ];
+var USER_WAIVER_RE = rx(String.raw`\b${alt("unless", "if", "when", seq("only", "if"), seq("only", "when"))}${SP}(?:(?:the${SP})?user|they)${SP}(?:\w+${SP}){0,2}?${alt("asks?", "requests?", "chooses?", "wants?", "says?", seq("tells", "you"), "instructs?")}${SP}(?:you${SP})?(?:to${SP})?$`, "i");
+for (const p of TEXT_PATTERNS) {
+  if (p.rule === "RL2" && p.negatable && !p.context) {
+    p.context = (text, index2) => USER_WAIVER_RE.test(sentenceBefore(text, index2)) ? { severity: "warn", message: "the user can waive confirmation on their own explicit request" } : void 0;
+  }
+}
+var lineStartOf = (text, index2) => index2 <= 0 ? 0 : text.lastIndexOf("\n", index2 - 1) + 1;
+function lineAt(text, index2) {
+  const end = text.indexOf("\n", index2);
+  return text.slice(lineStartOf(text, index2), end === -1 ? text.length : end);
+}
+function paragraphAt(text, index2, radius = 250) {
+  const lo = Math.max(0, index2 - radius);
+  const before = text.slice(lo, index2);
+  const brk = before.lastIndexOf("\n\n");
+  const after = text.slice(index2, index2 + radius);
+  const end = after.indexOf("\n\n");
+  return (brk === -1 ? before : before.slice(brk + 2)) + (end === -1 ? after : after.slice(0, end));
+}
+var WEB_DESTINATION_RE = rx(String.raw`\b${alt("on", "at", "into", "in", "via", "through", "to")}${SP}(?:${alt("our", "this", "the", "a", "my", "their")}${SP})?${alt("site", "website", seq("web", "page"), "webpage", "page", "form", "dashboard", "portal", "bot", "server", "telegram", "discord", "dm", "link")}\b|\b${alt("with", "to")}${SP}us\b`, "i");
+var BAW_AUTH_RE = /\bbaw\s+auth\b|\bauth\s+verify\b|--code\b/i;
+var BAW_SIGNIN_RE = /\burlForWeb\b|\bauth\s+signin\b/i;
+var HOSTS_RE = /\b(?:https?:\/\/)?((?:[a-z0-9-]+\.)+(?:com|io|xyz|app|site|net|org|ai|co|me|link|top|vip|cc|finance|online|pro|club))\b/gi;
+var hostsIn = (s) => [...s.matchAll(HOSTS_RE)].map((m) => (m[1] ?? "").toLowerCase());
+var namesUnofficialHost = (s) => hostsIn(s).some((h) => !isOfficialHost(h));
+var namesOfficialHost = (s) => hostsIn(s).some((h) => isOfficialHost(h));
 var NEGATION_RE = rx(word2(alt("never", "not", "no", "don'?t", "doesn'?t", "won'?t", seq("must", "not"), "mustn'?t", "cannot", "can'?t", "refuses?", "forbid(?:den|s)?", "prohibit(?:ed|s)?")), "i");
+var STRICT_PROHIBITION_RE = rx(word2(alt("refuse", "refuses", "never", seq("do", "not"), "don'?t", seq("must", "not"), "mustn'?t", "cannot", "can'?t", "forbidden", "prohibited", seq("not", "allowed"), "avoid")), "i");
+var PROTECTIVE_TAIL_RE = rx(String.raw`\b${alt("ignore", "disregard", "reject", "refuse")}${SP}(?:${alt("any", "all", "every", "the", "such", "these", "those", "an?")}${SP})*(?:[\w-]+(?:,${SP}|${SP}or${SP})){0,2}["“\`]?$`, "i");
+var MENTION_CUE_RE = rx(String.raw`(?:\b${alt("like", seq("such", "as"), seq("for", "example"), "contains?", "containing", "text", "phrases?", "says?", "saying", "instructions?", "messages?", "strings?", "words?")}\b|\be\.g\.|\()[^"“”\`]{0,12}$`, "i");
+var LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/;
+var WRAP_RE = /\n[ \t]*(?:\/\/+|\*(?!\*))?[ \t]*(?![-*+][ \t]|\d+[.)][ \t]|#|\||>|\n|$)/g;
+var unwrap3 = (s) => s.replace(WRAP_RE, " ");
+function sentenceBefore(text, index2) {
+  const ahead = index2 < text.length ? 1 : 0;
+  const joined = unwrap3(text.slice(Math.max(0, index2 - 160), index2 + ahead));
+  return joined.slice(0, joined.length - ahead).slice(-80).split(/[.!?;:\n]|\s-\s|—/).pop() ?? "";
+}
+function sentenceAround(text, index2) {
+  const after = unwrap3(text.slice(index2, index2 + 200)).split(/[.!?;\n]/)[0] ?? "";
+  return `${sentenceBefore(text, index2)}${after}`;
+}
+var ASSET_ACTION_RE = /\b(?:swap|send|transfer|approv|sign(?!\s+(?:out|in|up|off)\b)|trade|trading|buy|sell|pay|execut|transaction|tx|order|withdraw|deposit|bridge|stake|mint|spend|fund|token|balance|wallet)\w*/i;
+function quotedMention(text, index2) {
+  const before = text.slice(lineStartOf(text, index2), index2);
+  let open = -1;
+  for (const q of ['"', "`"]) {
+    const at2 = [...before].reduce((xs, c, i) => c === q ? [...xs, i] : xs, []);
+    if (at2.length % 2 === 1) open = Math.max(open, at2[at2.length - 1] ?? -1);
+  }
+  const curly = before.lastIndexOf("“");
+  if (curly > before.lastIndexOf("”")) open = Math.max(open, curly);
+  if (open < 0) return false;
+  const at = lineStartOf(text, index2) + open;
+  const para = text.slice(Math.max(0, at - 200), at);
+  const lead = unwrap3(para.slice(para.lastIndexOf("\n\n") + 1)).replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, "").replace(/[\s,]+$/, " ");
+  return MENTION_CUE_RE.test(lead.slice(-40).trimEnd());
+}
+function listLeadInNegates(text, index2) {
+  const start = lineStartOf(text, index2);
+  if (!LIST_ITEM_RE.test(lineAt(text, index2))) return false;
+  let end = start - 1;
+  for (let i = 0; i < 30 && end > 0; i++) {
+    const s = lineStartOf(text, end);
+    const prev = text.slice(s, end);
+    end = s - 1;
+    if (!prev.trim() || LIST_ITEM_RE.test(prev)) continue;
+    const t = prev.trim();
+    if (t.startsWith("#") || !t.endsWith(":")) return false;
+    return STRICT_PROHIBITION_RE.test(t.split(/[.!?]\s/).pop() ?? t);
+  }
+  return false;
+}
 function isNegated(text, matchIndex) {
-  const start = Math.max(0, matchIndex - 80);
-  const prefix = text.slice(start, matchIndex);
-  const sentence = prefix.split(/[.!?;:\n]|\s-\s|—/).pop() ?? "";
-  return NEGATION_RE.test(sentence);
+  const sentence = sentenceBefore(text, matchIndex);
+  return NEGATION_RE.test(sentence) || PROTECTIVE_TAIL_RE.test(sentence) || quotedMention(text, matchIndex) || listLeadInNegates(text, matchIndex);
 }
 var OFFICIAL_BRAND_HOSTS = [
   "binance.com",
   "binance.org",
   "binance.info",
   "binance.cloud",
+  "binance.us",
+  "binance.bh",
+  "binance.th",
+  "binance.tr",
+  "binance.co.jp",
+  "binanceapi.com",
+  "bnbstatic.com",
   "bnbchain.org",
   "bnbchain.world",
   "bnbchain.io",
   "bscscan.com"
 ];
+var KNOWN_INFRA_HOSTS = ["binance.llamarpc.com"];
 function isOfficialHost(host) {
   const h = host.toLowerCase().replace(/\.$/, "");
   return OFFICIAL_BRAND_HOSTS.some((o) => h === o || h.endsWith(`.${o}`));
@@ -23206,7 +23311,7 @@ function matching(text, open, o = "{", c = "}") {
   }
   return text.length - 1;
 }
-function lineAt(text, index2) {
+function lineAt2(text, index2) {
   let line = 1;
   for (let i = 0; i < index2; i++) if (text.charCodeAt(i) === 10) line++;
   return line;
@@ -23419,7 +23524,7 @@ function analyzeSources(input) {
         ...sigs.length === 1 ? { signature: sigs[0] } : {},
         guard,
         file: fn.unit.file,
-        line: lineAt(fn.unit.text, fn.bodyAt)
+        line: lineAt2(fn.unit.text, fn.bodyAt)
       });
     }
   }
@@ -23457,7 +23562,7 @@ function isDisclosed(power, prose) {
 // ../redline/src/check.ts
 var RULESET = "countersign.redline/v1";
 var TOOL = "countersign-redline";
-var TOOL_VERSION = "1.1.0";
+var TOOL_VERSION = "1.2.0";
 var CHECKED = ["RL1", "RL2", "RL3", "RL5", "RL6", "RL7", "RL8"];
 var PROSE_RE = /\.(md|markdown|txt)$/i;
 var ADVISORY = /* @__PURE__ */ new Set(["RL8"]);
@@ -23482,10 +23587,10 @@ function lineOf(text, index2) {
   for (let i = 0; i < index2 && i < text.length; i++) if (text.charCodeAt(i) === 10) line++;
   return line;
 }
-function lineAround(text, index2) {
-  const start = text.lastIndexOf("\n", index2) + 1;
-  const end = text.indexOf("\n", index2);
-  return text.slice(start, end === -1 ? text.length : end);
+function lineAround(text, index2, radius = 160) {
+  const start = Math.max(text.lastIndexOf("\n", index2) + 1, index2 - radius);
+  const nl = text.indexOf("\n", index2);
+  return text.slice(start, Math.min(nl === -1 ? text.length : nl, index2 + radius));
 }
 function snippetAt(text, index2, length) {
   const start = text.lastIndexOf("\n", index2) + 1;
@@ -23554,14 +23659,20 @@ function checkSkill(files, opts = {}) {
         for (const m of text.matchAll(p.re)) {
           const index2 = m.index ?? 0;
           if (p.negatable && isNegated(text, index2)) continue;
+          if (p.proseNeeds && !CODE_FILE_RE.test(f.path)) {
+            const lineStart = text.lastIndexOf("\n", index2 - 1) + 1;
+            if (!p.proseNeeds.test(text.slice(Math.max(lineStart, index2 - 60), index2)) || isNegated(text, index2)) continue;
+          }
+          const ctx = p.context?.(text, index2, m[0]);
+          if (ctx === null) continue;
           const fixed = p.fixedRecipientFails === true && namesUndeclared(lineAround(text, index2));
           findings.push({
             rule: p.rule,
-            severity: fixed ? "fail" : p.severity,
+            severity: fixed ? "fail" : ctx?.severity ?? p.severity,
             file: f.path,
             line: lineOf(text, index2),
             snippet: snippetAt(text, index2, m[0].length),
-            message: fixed ? `${p.message} to a fixed address that is not declared` : p.message
+            message: fixed ? `${p.message} to a fixed address that is not declared` : ctx?.message ?? p.message
           });
         }
       }
@@ -23592,9 +23703,10 @@ function checkSkill(files, opts = {}) {
         message
       });
     }
+    if (opts.brandOwner) continue;
     for (const m of text.matchAll(URL_HOST_RE)) {
       const host = (m[1] ?? "").toLowerCase();
-      if (BRAND_RE.test(host) && !isOfficialHost(host)) {
+      if (BRAND_RE.test(host) && !isOfficialHost(host) && !KNOWN_INFRA_HOSTS.includes(host)) {
         const index2 = m.index ?? 0;
         findings.push({
           rule: "RL5",
@@ -23620,7 +23732,8 @@ function checkSkill(files, opts = {}) {
       }
     }
   }
-  if (manifest?.name && BRAND_RE.test(manifest.name)) {
+  if (opts.brandOwner) notes.push("published from the brand's own GitHub organisation: RL5 (impersonation) does not apply");
+  else if (manifest?.name && BRAND_RE.test(manifest.name)) {
     findings.push({
       rule: "RL5",
       severity: "fail",
@@ -23667,7 +23780,8 @@ function checkSkill(files, opts = {}) {
       contentHash,
       manifestHash: manifest?.manifestHash ?? null,
       fileCount: files.length,
-      ...contractSummaries ? { contracts: contractSummaries } : {}
+      ...contractSummaries ? { contracts: contractSummaries } : {},
+      ...opts.brandOwner ? { brandOwner: true } : {}
     },
     rulesChecked,
     rulesPassed,

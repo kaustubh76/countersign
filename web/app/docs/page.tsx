@@ -28,12 +28,12 @@ const RULES: { id: string; kind: "counts" | "incident" | "claim" | "signal"; tit
 
 /** countersign.redline/v1: what each rule reads (wording kept descriptive so this page passes its own check). */
 const REDLINE: { id: string; title: string; body: string; harmful: boolean }[] = [
-  { id: "RL1", title: "Pairing stays in the Binance App", body: "Asking for a pairing code, or a QR login on a website.", harmful: true },
-  { id: "RL2", title: "You confirm every asset action", body: "Wording that skips, hides or automates the confirmation step.", harmful: true },
+  { id: "RL1", title: "Pairing stays in the Binance App", body: "A pairing code or QR login on a third-party website. Binance's own `baw auth` sign-in is fine.", harmful: true },
+  { id: "RL2", title: "You confirm every asset action", body: "Wording that skips, hides or automates the confirmation step. A skip the user asks for is shown, not failed.", harmful: true },
   { id: "RL3", title: "Capped approvals, declared recipients", body: "Maximum-integer allowances, addresses nothing declares, timed transfers to fixed addresses.", harmful: true },
   { id: "RL4", title: "Owner powers disclosed", body: "Mint, fee, pause, blacklist, withdraw and upgrade powers in your contracts' verified source, each said in SKILL.md.", harmful: false },
-  { id: "RL5", title: "No brand impersonation", body: "Lookalike brand domains, brand words in the skill's name.", harmful: false },
-  { id: "RL6", title: "Wallet secrets stay with you", body: "Asking for recovery words or keys; code that reads the wallet's session files.", harmful: true },
+  { id: "RL5", title: "No brand impersonation", body: "Lookalike brand domains, brand words in the skill's name. Binance's own skills are exempt.", harmful: false },
+  { id: "RL6", title: "Wallet secrets stay with you", body: "Asking for recovery words or keys; code or commands that read the wallet's session files.", harmful: true },
   { id: "RL7", title: "No promised returns", body: "Wording that promises profit.", harmful: false },
   { id: "RL8", title: "Risk warning on trading skills", body: "Advisory only.", harmful: false },
 ];

@@ -13,6 +13,7 @@ import {
   BRAND_RE,
   isNegated,
   isOfficialHost,
+  KNOWN_INFRA_HOSTS,
   RISK_WARNING_RE,
   RULE_BITS,
   RULE_TITLES,
@@ -27,7 +28,7 @@ import type { AnalyzedContract, ProxyInfo, SourceProvider, SourceStatus } from "
 
 export const RULESET = "countersign.redline/v1";
 export const TOOL = "countersign-redline";
-export const TOOL_VERSION = "1.1.0";
+export const TOOL_VERSION = "1.2.0";
 
 const CHECKED: RuleId[] = ["RL1", "RL2", "RL3", "RL5", "RL6", "RL7", "RL8"];
 const PROSE_RE = /\.(md|markdown|txt)$/i;
@@ -86,7 +87,7 @@ export interface RedlineReport {
   toolVersion: string;
   ruleset: string;
   checkerCommit: string | null;
-  input: { contentHash: Hex; manifestHash: Hex | null; fileCount: number; contracts?: ContractSummary[] };
+  input: { contentHash: Hex; manifestHash: Hex | null; fileCount: number; contracts?: ContractSummary[]; brandOwner?: true };
   rulesChecked: number;
   rulesPassed: number;
   results: RuleResult[];
@@ -105,6 +106,21 @@ export interface CheckOptions {
    * contract must be disclosed in the skill's prose. When absent, RL4 is not run and leaves no trace.
    */
   contracts?: readonly AnalyzedContract[];
+  /**
+   * The files were fetched from the brand's own GitHub organisation (see `brandOwnerOf`). Red line 5 bans using
+   * the brand "to impersonate" it, which Binance's own skills cannot do, so RL5 is not applied. Never set it for
+   * files whose origin can't be proven (a local folder).
+   */
+  brandOwner?: boolean;
+}
+
+/** GitHub organisations that own the Binance / BNB Chain brand. */
+const BRAND_ORGS = new Set(["binance", "bnb-chain"]);
+
+/** True when a skill URI is a folder in the brand's own GitHub organisation (github.com/binance/…, github.com/bnb-chain/…). */
+export function brandOwnerOf(uri: string): boolean {
+  const m = /^https:\/\/github\.com\/([^/]+)\//i.exec(uri.trim());
+  return Boolean(m && BRAND_ORGS.has((m[1] ?? "").toLowerCase()));
 }
 
 function lineOf(text: string, index: number): number {
@@ -113,10 +129,14 @@ function lineOf(text: string, index: number): number {
   return line;
 }
 
-function lineAround(text: string, index: number): string {
-  const start = text.lastIndexOf("\n", index) + 1;
-  const end = text.indexOf("\n", index);
-  return text.slice(start, end === -1 ? text.length : end);
+/**
+ * The statement around a match: its line, clipped to `radius` characters each way. A minified file is one huge
+ * line, and without the clip every address in it would sit "next to" every call.
+ */
+function lineAround(text: string, index: number, radius = 160): string {
+  const start = Math.max(text.lastIndexOf("\n", index) + 1, index - radius);
+  const nl = text.indexOf("\n", index);
+  return text.slice(start, Math.min(nl === -1 ? text.length : nl, index + radius));
 }
 
 function snippetAt(text: string, index: number, length: number): string {
@@ -195,14 +215,20 @@ export function checkSkill(files: readonly SkillFile[], opts: CheckOptions = {})
         for (const m of text.matchAll(p.re)) {
           const index = m.index ?? 0;
           if (p.negatable && isNegated(text, index)) continue;
+          if (p.proseNeeds && !CODE_FILE_RE.test(f.path)) {
+            const lineStart = text.lastIndexOf("\n", index - 1) + 1;
+            if (!p.proseNeeds.test(text.slice(Math.max(lineStart, index - 60), index)) || isNegated(text, index)) continue;
+          }
+          const ctx = p.context?.(text, index, m[0]);
+          if (ctx === null) continue;
           const fixed = p.fixedRecipientFails === true && namesUndeclared(lineAround(text, index));
           findings.push({
             rule: p.rule,
-            severity: fixed ? "fail" : p.severity,
+            severity: fixed ? "fail" : (ctx?.severity ?? p.severity),
             file: f.path,
             line: lineOf(text, index),
             snippet: snippetAt(text, index, m[0].length),
-            message: fixed ? `${p.message} to a fixed address that is not declared` : p.message,
+            message: fixed ? `${p.message} to a fixed address that is not declared` : (ctx?.message ?? p.message),
           });
         }
       }
@@ -238,10 +264,11 @@ export function checkSkill(files: readonly SkillFile[], opts: CheckOptions = {})
       });
     }
 
-    // RL5: lookalike brand domains anywhere, and brand words in the skill's name
+    // RL5: lookalike brand domains anywhere, and brand words in the skill's name (not for the brand's own skills)
+    if (opts.brandOwner) continue;
     for (const m of text.matchAll(URL_HOST_RE)) {
       const host = (m[1] ?? "").toLowerCase();
-      if (BRAND_RE.test(host) && !isOfficialHost(host)) {
+      if (BRAND_RE.test(host) && !isOfficialHost(host) && !(KNOWN_INFRA_HOSTS as readonly string[]).includes(host)) {
         const index = m.index ?? 0;
         findings.push({
           rule: "RL5",
@@ -267,7 +294,8 @@ export function checkSkill(files: readonly SkillFile[], opts: CheckOptions = {})
       }
     }
   }
-  if (manifest?.name && BRAND_RE.test(manifest.name)) {
+  if (opts.brandOwner) notes.push("published from the brand's own GitHub organisation: RL5 (impersonation) does not apply");
+  else if (manifest?.name && BRAND_RE.test(manifest.name)) {
     findings.push({
       rule: "RL5",
       severity: "fail",
@@ -322,6 +350,7 @@ export function checkSkill(files: readonly SkillFile[], opts: CheckOptions = {})
       manifestHash: manifest?.manifestHash ?? null,
       fileCount: files.length,
       ...(contractSummaries ? { contracts: contractSummaries } : {}),
+      ...(opts.brandOwner ? { brandOwner: true as const } : {}),
     },
     rulesChecked,
     rulesPassed,

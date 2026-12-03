@@ -86,6 +86,7 @@ export function RedlineReportView({ view }: { view: CheckView }) {
           ))}
         </div>
       ) : null}
+      {report.input.brandOwner ? <p className="tiny faint">RL5: published by the brand&rsquo;s own GitHub organisation, so not impersonation.</p> : null}
       {!report.results.some((r) => r.rule === "RL4") ? (
         <p className="tiny faint">
           RL4, owner powers:{" "}

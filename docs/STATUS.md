@@ -82,9 +82,27 @@
     - **Fixed a false block:** revoking or lowering an allowance for an undeclared spender was blocked. It never is now.
     - `status`/`failReason` and `351805` ("the simulation failed") are read. 8 new tests use the SDK's published fixtures.
     - `scripts/deploy-mainnet.sh`: failing tests after the `DEPLOYMENTS[56]` patch didn't stop it (`a && b` never trips `set -e`); now they do.
+  - **Dec 3, the Red-Line Check calibrated against Binance's own skills (redline 1.2.0).**
+    - **What we found:** run on `binance/binance-skills-hub`, v1.1 failed Binance's official skills: RL2, a blocking rule, on the Agentic Wallet skill itself (so pre-flight would have refused to install it), RL7 on one, and RL5 on all.
+    - **Every cause was ours:**
+      - a skip the user explicitly asks for;
+      - protective wording ("ignore any …", "reject unexpected or unlimited …", a list under "Refuse when asked to:", a quoted example);
+      - a negation on the previous line of a hard-wrapped sentence;
+      - "sign out";
+      - "no need to ask" with no asset action;
+      - "100% win rate" as data;
+      - Binance's own hosts (`bnbstatic.com`, `binanceapi.com`, country sites);
+      - the brand's own GitHub organisation (`brandOwner`).
+    - **Fixed, each paired with an attack test that must still fail.** All 21 official skills now pass every red line (`RUN_NET_TESTS=1`, pinned commit).
+    - **RL1 follows the verbatim red line:** pairing codes "on third-party websites". `baw` 1.13.0 (Dec 3) has the user type the App's 6-character code into `baw auth verify --code`, which is Binance's own flow and passes.
+    - **Outreach:** the Nov 30 drafts held three of these false positives (fastmint RL3 in a minified vendor file, floorbnb RL2 in a refusal checklist, baw-nft-studio RL6 in README prose). They are superseded and must not be sent.
+      - 28 public skills rescanned (10 new): 25 pass every red line, and the two RL5 findings are real.
+      - New drafts are in `notes/outreach-drafts-2026-12-03.md`, with reviewer notes for mirrors and copies.
+    - **Announcement re-read:** no changes; deadline Dec 9 08:00 UTC; source verification on BscScan required; a demo video isn't required.
   - **Still not proven** (needs the user's paired `baw`): a real `baw contract-call preview` through `check-preview` (kill criterion #1), and one real session with the Agentic Wallet end to end. Every preview shape we read is Binance's *published* format; none is yet a captured preview from the user's wallet.
 - [ ] **M5** Nov 27–Dec 6: genuine onboarding. Unique Agent ID gates: 10 by Dec 1, 20 by Dec 4, 30 by Dec 6.
   - Dec 1: **gate missed, 0 so far.** Nothing on-chain exists before the deploy, and the outreach drafts are not sent yet.
+  - Dec 3: still 0; the deployer and attester hold 0 BNB. The 30-address minimum is the Innovation award's eligibility bar.
 - [~] **M6** Dec 4–7.
   - [x] README, threat model, manifest spec and hash spec.
   - [x] Demo script, plus `demo/make-attack-skill.mjs`.
@@ -100,8 +118,8 @@
 export PATH="$HOME/.foundry/bin:$HOME/Library/pnpm:$PATH"
 (cd contracts && forge test)                                                  # 46 tests
 (cd contracts && RUN_FORK_TESTS=true forge test --match-path 'test/fork/*')   # real Agent ID on BSC
-pnpm -r test                                                                  # 198 tests (core 61, redline 54, web 60, companion 23)
-RUN_NET_TESTS=1 pnpm --filter @countersign/redline test                       # RL4 live on BSC contracts (Sourcify)
+pnpm -r test                                                                  # 215 tests (core 61, redline 71, web 60, companion 23)
+RUN_NET_TESTS=1 pnpm --filter @countersign/redline test                       # RL4 live on BSC contracts (Sourcify) + all 21 Binance skills pass
 scripts/e2e-local.sh                                                          # 17 steps on anvil
 scripts/install-check.sh                                                      # the published skill installs byte-identical
 ```
@@ -134,7 +152,7 @@ The Nov 28 dry run (`forge script script/Deploy.s.sol`) produced exactly these t
 Full steps are in `notes/user-kit.md`. In order of urgency:
 1. **Pair `baw`, turn on Developer Mode, run the two preview-only checks** and paste the JSON (closes kill criterion #1; becomes the real `check-preview` fixture).
 2. **Fund the keys and say go** (`scripts/deploy-mainnet.sh`).
-3. **Send the outreach drafts privately**, one per team.
+3. **Send the outreach drafts privately**, one per team: `notes/outreach-drafts-2026-12-03.md` only (the Nov 30 file is superseded). Read the reviewer notes first.
 4. Record the demo before Dec 8 02:30 UTC; submit Dec 8 evening IST.
 
 Earlier notes:

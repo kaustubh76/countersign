@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isAddress, type Address } from "viem";
 import { FLAG_ANCHOR, fetchGithubSkill, hashSkillFiles, MANIFEST_FILE, parseManifest, type ParsedManifest } from "@countersign/core";
-import { checkSkill, contractCandidates, reportHash } from "@countersign/redline";
+import { brandOwnerOf, checkSkill, contractCandidates, reportHash } from "@countersign/redline";
 import { analyzeForCheck, RL4_CHAIN_ID } from "@/lib/rl4";
 
 export const runtime = "nodejs";
@@ -67,7 +67,7 @@ export async function POST(req: Request) {
     // RL4 reads BNB Smart Chain contracts; a manifest for another chain skips it (and the report says so)
     const onChain = (parsed?.chainId ?? RL4_CHAIN_ID) === RL4_CHAIN_ID;
     const contracts = onChain ? await analyzeForCheck(contractCandidates(files, parsed, given)) : undefined;
-    const report = checkSkill(files, { projectContracts: given, ...(contracts ? { contracts } : {}) });
+    const report = checkSkill(files, { projectContracts: given, brandOwner: brandOwnerOf(uri), ...(contracts ? { contracts } : {}) });
     return NextResponse.json({ uri, contentHash, fileCount: files.length, manifest, manifestProblem, reportHash: reportHash(report), report });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 422 });

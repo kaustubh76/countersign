@@ -4,6 +4,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { getAddress, type Address, type Hex } from "viem";
+import { skillFilesFromTarball } from "@countersign/core";
+import { checkSkill } from "../src/check.js";
 import { analyzeContracts, type FetchSourcesOptions } from "../src/sources.js";
 
 const RPC = process.env.BSC_RPC_URL ?? "https://bsc-dataseed.bnbchain.org";
@@ -43,4 +45,29 @@ describe.skipIf(!process.env.RUN_NET_TESTS)("RL4 live on BNB Smart Chain (Sourci
     expect(c!.implementation?.status).toBe("verified");
     expect(c!.implementation!.powers.map((p) => p.category)).toEqual(expect.arrayContaining(["mint"]));
   }, 60_000);
+});
+
+/**
+ * Calibration: Binance's own published skills, pinned. Run as Binance's organisation would be (brandOwner), every
+ * rule must pass; advisories (warn findings) are allowed. A failure here is either our false positive or a real
+ * finding in Binance's text, and gets read by hand either way.
+ */
+const HUB = { owner: "binance", repo: "binance-skills-hub", commit: "7d1b1f78d525f9e653b96819f91a549302fda1da" };
+describe.skipIf(!process.env.RUN_NET_TESTS)("calibration: Binance's own skills pass every red line", () => {
+  it("all of binance/binance-skills-hub at a pinned commit", async () => {
+    const res = await fetch(`https://codeload.github.com/${HUB.owner}/${HUB.repo}/tar.gz/${HUB.commit}`);
+    expect(res.ok).toBe(true);
+    const gz = new Uint8Array(await res.arrayBuffer());
+    const all = skillFilesFromTarball(gz, "skills");
+    const dirs = [...new Set(all.filter((x) => /(^|\/)SKILL\.md$/.test(x.path)).map((x) => x.path.replace(/\/?SKILL\.md$/, "")))].sort();
+    expect(dirs.length).toBeGreaterThanOrEqual(20);
+    const failures: string[] = [];
+    for (const d of dirs) {
+      const report = checkSkill(skillFilesFromTarball(gz, `skills/${d}`), { brandOwner: true });
+      for (const r of report.results.filter((x) => !x.passed)) {
+        for (const x of r.findings.filter((y) => y.severity === "fail")) failures.push(`${d} ${r.rule} ${x.file}:${x.line} ${x.message} | ${x.snippet.slice(0, 120)}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  }, 120_000);
 });

@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAddress, type Address } from "viem";
 import { createReader, fetchGithubSkill, HARMFUL_REDLINE_RULES, MANIFEST_FILE, parseManifest, rpcUrlsFromEnv, type ParsedManifest, type SkillFile } from "@countersign/core";
-import { checkSkill, contractCandidates, type RedlineReport } from "@countersign/redline";
+import { brandOwnerOf, checkSkill, contractCandidates, type RedlineReport } from "@countersign/redline";
 import { analyzeContracts } from "@countersign/redline/sources";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -63,9 +63,11 @@ const GH_HEADERS = { accept: "application/vnd.github+json", ...(process.env.GITH
 async function fetchFolderViaApi(t: Target, commit: string): Promise<SkillFile[]> {
   const res = await fetch(`https://api.github.com/repos/${t.owner}/${t.repo}/git/trees/${commit}?recursive=1`, { headers: GH_HEADERS, signal: AbortSignal.timeout(60_000) });
   if (!res.ok) throw new Error(`GitHub tree ${res.status}`);
-  const tree = ((await res.json()) as { tree: { path: string; type: string; size?: number }[] }).tree;
+  const listing = (await res.json()) as { truncated?: boolean; tree: { path: string; type: string; size?: number }[] };
   const prefix = t.path ? `${t.path.replace(/\/+$/, "")}/` : "";
-  const blobs = tree.filter((e) => e.type === "blob" && e.path.startsWith(prefix) && (e.size ?? 0) < 2_000_000).slice(0, 400);
+  let blobs = listing.tree.filter((e) => e.type === "blob" && e.path.startsWith(prefix) && (e.size ?? 0) < 2_000_000).slice(0, 400);
+  // a huge repo's recursive tree comes back truncated: walk just the skill's folder instead
+  if (!blobs.length && listing.truncated) blobs = await walkContents(t, commit, t.path.replace(/\/+$/, ""));
   if (!blobs.length) throw new Error(`no files under "${t.path}"`);
   const files: SkillFile[] = [];
   for (let i = 0; i < blobs.length; i += 8) {
@@ -83,6 +85,20 @@ async function fetchFolderViaApi(t: Target, commit: string): Promise<SkillFile[]
     );
   }
   return files;
+}
+
+/** The files under one folder, through the contents API (one call per directory). */
+async function walkContents(t: Target, commit: string, dir: string, depth = 0): Promise<{ path: string; type: string; size?: number }[]> {
+  if (depth > 6) return [];
+  const res = await retry(() => fetch(`https://api.github.com/repos/${t.owner}/${t.repo}/contents/${dir}?ref=${commit}`, { headers: GH_HEADERS, signal: AbortSignal.timeout(60_000) }));
+  if (!res.ok) throw new Error(`GitHub contents ${res.status} for ${dir}`);
+  const out: { path: string; type: string; size?: number }[] = [];
+  for (const e of (await res.json()) as { path: string; type: string; size?: number }[]) {
+    if (e.type === "file" && (e.size ?? 0) < 2_000_000) out.push({ path: e.path, type: "blob", size: e.size });
+    else if (e.type === "dir") out.push(...(await walkContents(t, commit, e.path, depth + 1)));
+    if (out.length >= 400) break;
+  }
+  return out.slice(0, 400);
 }
 
 /** Infrastructure the skill calls but does not own; left out of the "your contracts" link. */
@@ -158,7 +174,7 @@ async function main(): Promise<void> {
         getStorageAt: (a, slot) => reader.getStorageAt(a, slot),
         readOwner: async (a) => reader.client.readContract({ address: a, abi: OWNER_ABI, functionName: "owner" }).catch(() => null),
       });
-      const report = checkSkill(files, { contracts });
+      const report = checkSkill(files, { contracts, brandOwner: brandOwnerOf(uri) });
       reports[uri] = report;
       const failed = report.results.filter((r) => !r.passed).map((r) => r.rule);
       rows.push({

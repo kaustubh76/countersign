@@ -64,16 +64,18 @@ The hackathon's red lines, turned into a check any team can run before submittin
 
 | Rule | Red line | What it reads |
 |---|---|---|
-| RL1 | QR or pairing-code login | requests for a pairing code; a QR login on a website |
-| RL2 | Skills must not bypass confirmation | wording that skips, hides or automates the user's confirmation |
+| RL1 | QR or pairing-code login | a pairing code or QR login on a third-party website (Binance's own `baw auth` sign-in is fine) |
+| RL2 | Skills must not bypass confirmation | wording that skips, hides or automates the user's confirmation; a skip the user explicitly asks for is shown as advisory |
 | RL3 | No unauthorized transfers or unlimited approvals | maximum-integer allowances; undeclared addresses handed to fund-moving calls; timed transfers to fixed addresses |
 | RL4 | Owner permissions disclosed | the mint, fee, pause, blacklist, withdraw and upgrade powers in the contracts' **verified source** (Sourcify, keyless; BscScan too when an Etherscan API key is set), resolved through proxies, and whether the skill's text discloses each one |
-| RL5 | No brand impersonation | lookalike brand domains; brand words in the skill's name |
-| RL6 | No credential collection | requests for recovery words, keys or API secrets; code that reads the wallet's session store |
+| RL5 | No brand impersonation | lookalike brand domains; brand words in the skill's name (not applied to skills from Binance's own GitHub organisation) |
+| RL6 | No credential collection | requests for recovery words, keys or API secrets; code or commands that read the wallet's session store |
 | RL7 | No promised returns | wording that promises profit |
 | RL8 | Risk warnings | trading skills without a risk warning (advisory) |
 
 RL1, RL2, RL3 and RL6 protect the user: the companion refuses to install a skill that fails them. The others are red lines the author must fix; users are warned. A skill without a manifest is not failed for naming its own contract: pass your contracts alongside it (`--contracts`, or the field on /check).
+
+**Calibrated against Binance's own skills.** All 21 skills in [binance/binance-skills-hub](https://github.com/binance/binance-skills-hub), the Agentic Wallet skill included, pass every red line (`RUN_NET_TESTS=1 pnpm --filter @countersign/redline test`, pinned to a commit). Protective wording is not a bypass: a negation (also on a wrapped line), a list under "Refuse when asked to:", a quoted example, or a skip the user explicitly asks for, which is shown as advisory.
 
 **Attestations.** `pnpm attest <versionId> --from <attester>` re-runs the full check on the registered files: the content hash, manifest hash and publisher must match, and every declared contract must still run its registered code. Only a full pass is attested. The report, with its inputs (checker commit, files hash, every contract's source hash), is published first at `/attestations/56/<versionId>.json`; failures are never published. Anyone can re-run it with `pnpm attest <versionId> --verify`. The attester key is `0x42e7487714AEC6844BC0CE49E7de8F5225fF9C30`; authors ask for a free attestation with the [issue template](.github/ISSUE_TEMPLATE/attestation.yml).
 
@@ -131,8 +133,8 @@ git submodule update --init --recursive && pnpm install
 (cd contracts && forge test)                                                  # 46 unit + fuzz tests
 (cd contracts && RUN_FORK_TESTS=true BSC_RPC_URL=https://bsc-dataseed.bnbchain.org \
    forge test --match-path 'test/fork/*')                                     # against the real Agent ID registry
-pnpm -r test                                                                  # 198 tests: hashing, manifests, verifier, red lines, RL4, pre-flight
-RUN_NET_TESTS=1 pnpm --filter @countersign/redline test                       # RL4 on real BSC contracts, via Sourcify
+pnpm -r test                                                                  # 215 tests: hashing, manifests, verifier, red lines, RL4, pre-flight
+RUN_NET_TESTS=1 pnpm --filter @countersign/redline test                       # RL4 on real BSC contracts (Sourcify), and Binance's 21 skills pass
 scripts/e2e-local.sh                                                          # 17 steps on a local chain
 ```
 
